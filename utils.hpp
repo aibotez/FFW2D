@@ -27,26 +27,18 @@ struct Profile1D {
     size_t size() const { return x.size(); }
     bool empty() const { return x.empty(); }
 
-    // 通用一维线性插值接口（支持 X 升序或降序排列）
+    // 通用一维线性插值接口
     double interp(double x_val) const {
         if (x.empty()) return 0.0;
-        const size_t n = std::min(x.size(), y.size());
-        if (n == 0) return 0.0;
-        const bool desc = n > 1 && x.front() > x.back();
-        auto X = [&](size_t i) { return desc ? x[n - 1 - i] : x[i]; };
-        auto Y = [&](size_t i) { return desc ? y[n - 1 - i] : y[i]; };
+        if (x_val <= x.front()) return y.front();
+        if (x_val >= x.back()) return y.back();
 
-        if (x_val <= X(0)) return Y(0);
-        if (x_val >= X(n - 1)) return Y(n - 1);
+        auto it = std::lower_bound(x.begin(), x.end(), x_val);
+        int idx = std::distance(x.begin(), it) - 1;
+        if (idx < 0) idx = 0;
 
-        size_t lo = 0, hi = n - 1;
-        while (hi - lo > 1) {
-            size_t mid = (lo + hi) / 2;
-            if (X(mid) <= x_val) lo = mid;
-            else hi = mid;
-        }
-        double t = (x_val - X(lo)) / (X(lo + 1) - X(lo));
-        return Y(lo) + t * (Y(lo + 1) - Y(lo));
+        double t = (x_val - x[idx]) / (x[idx + 1] - x[idx]);
+        return y[idx] + t * (y[idx + 1] - y[idx]);
     }
 };
 
@@ -223,6 +215,22 @@ inline bool load_1d_profile(const std::string& filename, Profile1D& prof) {
     if (prof.x.size() != prof.y.size() || prof.x.empty()) {
         std::cerr << ">>> [ERROR] Profile X and Y size mismatch or empty in file: " << filename << std::endl;
         return false;
+    }
+
+    // 统一为 X 升序，保证下游插值（默认升序）对正序/倒序输入都正确
+    if (!std::is_sorted(prof.x.begin(), prof.x.end())) {
+        std::vector<size_t> order(prof.x.size());
+        for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+        std::sort(order.begin(), order.end(),
+                  [&](size_t a, size_t b) { return prof.x[a] < prof.x[b]; });
+        std::vector<double> xs(order.size()), ys(order.size());
+        for (size_t i = 0; i < order.size(); ++i) {
+            xs[i] = prof.x[order[i]];
+            ys[i] = prof.y[order[i]];
+        }
+        prof.x.swap(xs);
+        prof.y.swap(ys);
+        std::cout << ">>> [INFO] Profile X was not ascending; reordered to ascending." << std::endl;
     }
 
     std::cout << ">>> [INFO] Loaded 1D profile (" << (is_row_format ? "Row" : "Column") 
