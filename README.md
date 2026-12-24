@@ -1,6 +1,6 @@
-# 2D快速全波代码
+# 2D Fast Full-Wave Code
 
-基于时域有限差分：FFW2D (v1.0.0) is a 2D full-wave FDTD code that simulates microwave propagation, reflection, absorption and reception in the poloidal (R, Z) cross-section of a tokamak plasma.
+Based on the finite-difference time-domain method: FFW2D (v1.0.0) is a 2D full-wave FDTD code that simulates microwave propagation, reflection, absorption and reception in the poloidal (R, Z) cross-section of a tokamak plasma.
 
 ## Features
 
