@@ -1,0 +1,5 @@
+ffw2d_run --help
+
+
+
+ffw2d_run --gpus 0,1 --param turb_m_mode --values 16:18

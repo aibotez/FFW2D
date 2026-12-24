@@ -6,6 +6,8 @@ else()
     project(FFW2D CXX C)
 endif()
 
+
+
 # =====================================================================
 #
 # =====================================================================
@@ -20,6 +22,33 @@ set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type")
 if(CMAKE_CUDA_COMPILER_ID STREQUAL "NVIDIA")
     add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda>)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:--extended-lambda>)
+endif()
+
+
+if(UNIX)
+    message(STATUS ">> Linux/WSL 环境：使用标准系统链接...")
+    find_package(HDF5 REQUIRED COMPONENTS C)
+    set(HDF5_INCLUDE_DIR ${HDF5_INCLUDE_DIRS})
+    set(HDF5_LINK_LIBS ${HDF5_LIBRARIES})
+elseif(WIN32)
+    message(STATUS ">> Windows 环境：采用您的探测逻辑...")
+    
+    # 🌟 核心绝杀：强行命令 CMake 官方模块在 Windows 上“只准看静态库 (.a)，不准看动态库 (.dll.a)”
+    set(HDF5_USE_STATIC_LIBRARIES TRUE)
+
+    find_package(HDF5 COMPONENTS C QUIET)
+    if(HDF5_FOUND)
+        set(HDF5_INCLUDE_DIR ${HDF5_INCLUDE_DIRS})
+        set(HDF5_LINK_LIBS ${HDF5_LIBRARIES})
+        message(STATUS ">>> [成功] 已成功强制抓取纯静态 HDF5 库路径！")
+    else()
+        # 你的 PkgConfig 备份分支保持原样
+        message(STATUS ">> 标准 find_package 未找到 HDF5，正在尝试 PkgConfig 强力搜寻...")
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(HDF5_PKG REQUIRED hdf5)
+        set(HDF5_INCLUDE_DIR ${HDF5_PKG_INCLUDE_DIRS})
+        set(HDF5_LINK_LIBS ${HDF5_PKG_LIBRARIES})
+    endif()
 endif()
 
 
@@ -66,8 +95,17 @@ endif()
 # =====================================================================
 #
 # =====================================================================
+
+
+find_package(MPI REQUIRED)
+include_directories(${MPI_CXX_INCLUDE_DIRS})
+
 add_executable(ffw2d main.cpp)
 target_link_libraries(ffw2d PRIVATE Kokkos::kokkos)
+target_include_directories(ffw2d PRIVATE ${HDF5_INCLUDE_DIR})
+target_link_libraries(ffw2d PRIVATE ${HDF5_LINK_LIBS})
+target_link_libraries(ffw2d PRIVATE MPI::MPI_CXX)
+
 if(NOT USE_GPU)
     if(CMAKE_SYSTEM_NAME MATCHES "Linux")
         target_link_libraries(ffw2d PRIVATE m dl)
@@ -86,5 +124,6 @@ if(NOT USE_GPU)
             target_link_options(ffw2d PRIVATE -Wl,-Bstatic -lgomp -Wl,-Bdynamic)
         endif()
         target_link_options(ffw2d PRIVATE -static -lpthread -Wl,--stack,134217728)
+        target_compile_definitions(ffw2d PRIVATE H5_BUILT_AS_STATIC_LIB)
     endif()
 endif()

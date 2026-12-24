@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# ffw2d plotting tool wrapper
+exec "python" "$FFW2D_ROOT/plt/plttj.py" "$@"

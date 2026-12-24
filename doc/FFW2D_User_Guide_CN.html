@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>FFW2D 用户手册（1.0.0 GPU 版）</title>
+<style>
+body { font-family: 'Noto Sans CJK SC'; font-size: 10pt; line-height: 1.55; color: #1b1b1b; }
+h1 { font-size: 19pt; color: #123a63; border-bottom: 2px solid #123a63; padding-bottom: 4px; margin: 0 0 10px 0; }
+h2 { font-size: 13.5pt; color: #123a63; border-left: 4px solid #2f6fa8; padding-left: 7px; margin: 16px 0 7px 0; }
+h3 { font-size: 11.5pt; color: #1f4e79; margin: 12px 0 5px 0; }
+p { margin: 5px 0; }
+ul, ol { margin: 5px 0 7px 20px; padding: 0; }
+li { margin: 2px 0; }
+table { border-collapse: collapse; width: 100%; margin: 7px 0 10px 0; }
+th { background: #e8eef7; font-weight: bold; }
+tr { page-break-inside: avoid; }
+td, th { border: 1px solid #8a9bb0; padding: 3px 5px; font-size: 9pt; vertical-align: top; }
+pre { page-break-inside: avoid; font-family: 'DejaVu Sans Mono'; font-size: 8.5pt; line-height: 1.38; background: #f5f6f8;
+      border: 1px solid #c8ccd2; padding: 7px 9px; margin: 7px 0 10px 0; }
+code { font-family: 'DejaVu Sans Mono'; font-size: 8.6pt; }
+.small { font-size: 9pt; color: #555; }
+.cover-title { font-size: 30pt; color: #123a63; border: none; margin: 70px 0 8px 0; padding: 0; }
+.cover-sub { font-size: 14pt; color: #33506b; margin: 0 0 26px 0; }
+.cover-line { border-top: 3px solid #123a63; width: 35%; margin: 14px 0 24px 0; }
+.tag { display: inline-block; border: 1px solid #2f6fa8; color: #123a63; padding: 2px 8px; margin: 2px 6px 2px 0; font-size: 9pt; }
+.note { background: #fff8e6; border-left: 4px solid #d9a300; padding: 6px 9px; margin: 8px 0; }
+.warn { background: #fdecea; border-left: 4px solid #c0392b; padding: 6px 9px; margin: 8px 0; }
+.toc li { margin: 3px 0; }
+.kv td { border: none; padding: 1px 8px 1px 0; font-size: 9.5pt; }
+</style>
+</head>
+<body>
+
+<!-- ==================== 封面 ==================== -->
+<p class="small">FFW2D · 2D Full-Wave Simulation</p>
+<h1 class="cover-title">FFW2D 用户手册</h1>
+<div class="cover-sub">二维全波 FDTD 仿真：代码结构、编译、运行、参数扫描与结果分析</div>
+<div class="cover-line"></div>
+
+<div class="warn"><b>重要：</b>所有程序请在 <code>/data/scratch/$USER/</code> 下执行，勿在主目录或源码目录直接运行。</div>
+
+<table class="kv">
+<tr><td><b>开发者</b></td><td>周振</td></tr>
+<tr><td><b>版本</b></td><td>FFW2D 1.0.0（FP16 / FP32 / FP64 GPU 与 CPU 版本，按模块选择）</td></tr>
+<tr><td><b>适用对象</b></td><td>需要使用或维护 FFW2D 的课题组成员</td></tr>
+<tr><td><b>源码路径</b></td><td><code>/data/envs/FFW2D/1.0.0GPU_base</code></td></tr>
+<tr><td><b>模块</b></td><td><code>module avail ffw2d</code> 查看版本，<code>module load ...</code> 加载</td></tr>
+<tr><td><b>文档日期</b></td><td>2026-12-10</td></tr>
+</table>
+
+<h2>本文覆盖的内容</h2>
+<span class="tag">版本选择与运行</span>
+<span class="tag">输入表单全部参数</span>
+<span class="tag">输出文件说明</span>
+<span class="tag">plt / pltslice 绘图</span>
+<span class="tag">单机 / MPI / 参数扫描</span>
+<span class="tag">代码结构与求解流程</span>
+<span class="tag">依赖环境与编译</span>
+<span class="tag">常见问题</span>
+
+<h2>三分钟快速开始</h2>
+<pre style="line-height:1.2; font-size:8.3pt">module avail ffw2d             # 查看可用版本
+module load ffw2d/fp16-gpu     # 加载指定版本（FP32/FP64/CPU 同理）
+mkdir -p /data/scratch/$USER/ffw2d_demo &amp;&amp; cd /data/scratch/$USER/ffw2d_demo
+cp /data/envs/FFW2D/1.0.0GPU_base/test/ffw2d_input.dat .
+cp /data/envs/FFW2D/1.0.0GPU_base/test/g107137.010200 .
+cp /data/envs/FFW2D/1.0.0GPU_base/test/ne_107137_10s.txt .
+# 按需修改 ffw2d_input.dat 后运行
+ffw2d
+plt  # 直接运行后画图；切片用 plt 0
+# 参数扫描：两张 GPU 扫描 turb_m_mode = 16, 18
+ffw2d_run --gpus 0,1 --param turb_m_mode --values 16:2:18
+cd turb_m_mode-16 &amp;&amp; plt  # 扫描后先进入结果目录画图；切片用 plt 0</pre>
+
+<!-- ==================== 目录 ==================== -->
+<h1 style="page-break-before: always">目录</h1>
+<ol class="toc">
+<li>运行方式：版本选择、单算例、MPI 与参数扫描</li>
+<li>输入文件与参数说明</li>
+<li>输出文件说明</li>
+<li>绘图与后处理</li>
+<li>代码与功能概览</li>
+<li>环境、依赖与编译</li>
+<li>常见问题（FAQ）</li>
+<li>附录：命令速查与文件清单</li>
+</ol>
+
+<h2>约定</h2>
+<ul>
+<li>命令中的 <code>$</code> 表示普通用户提示符，不输入。</li>
+<li>所有运行、扫描、绘图及编译示例均以 <code>/data/scratch/$USER/</code> 为工作根目录（<code>$USER</code> 为当前用户名）；源码根目录仍为 <code>/data/envs/FFW2D/1.0.0GPU_base</code>。</li>
+<li>“切片（slice）”指湍流时间序列中的一个独立时间片，每个切片单独做一次 FDTD 推进。</li>
+<li>物理量单位：长度 m，频率 Hz，时间 s（输出文件另有说明），密度 m<sup>-3</sup>。</li>
+</ul>
+
+<!-- ==================== 1. 运行 ==================== -->
+<h1 style="page-break-before: always">1. 运行方式：版本选择、单算例、MPI 与参数扫描</h1>
+
+
+<h2>1.1 选择并加载版本（module avail / module load）</h2>
+<p>部署目录可能同时提供多个 FFW2D 版本，例如 FP16 GPU、FP32 GPU、FP64 GPU 和 CPU 版本。运行或编译前，先用 <code>module avail</code> 查看当前机器实际可用的版本：</p>
+<pre>module avail ffw2d</pre>
+<p>输出中会列出可加载的模块名。下表中的名称是常见示例，<b>请以 <code>module avail ffw2d</code> 的实际输出为准</b>：</p>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="30%">模块名（示例）</th><th width="18%">类型</th><th>说明</th></tr>
+<tr><td><code>ffw2d/fp16-gpu</code></td><td>FP16 GPU</td><td>默认推荐；显存最省、速度最快，适合大多数扫描和生产任务。</td></tr>
+<tr><td><code>ffw2d/fp32-gpu</code></td><td>FP32 GPU</td><td>精度更高；显存占用和计算时间增加。</td></tr>
+<tr><td><code>ffw2d/fp64-gpu</code></td><td>FP64 GPU</td><td>最高精度；显存与时间开销最大，适合收敛性/精度校验。</td></tr>
+<tr><td><code>ffw2d/cpu</code></td><td>CPU</td><td>无 GPU 或调试用；使用 OpenMP，速度明显慢于 GPU。</td></tr>
+</table>
+<p>用 <code>module load</code> 加载你要使用的版本：</p>
+<pre>module load ffw2d/fp16-gpu      # FP16 GPU（默认）
+# module load ffw2d/fp32-gpu    # FP32 GPU
+# module load ffw2d/fp64-gpu    # FP64 GPU
+# module load ffw2d/cpu         # CPU 版本</pre>
+<p>如果已经加载了某个版本，切换时先卸载再加载，避免 <code>PATH</code> 与 <code>FFW2D_ROOT</code> 冲突：</p>
+<pre>module unload ffw2d/fp16-gpu
+module load ffw2d/fp32-gpu
+# Lmod 环境也可以：module switch ffw2d/fp16-gpu ffw2d/fp32-gpu</pre>
+<p>加载后确认当前版本：</p>
+<pre>module list
+which ffw2d
+which ffw2d_run
+which plt</pre>
+<p>运行 <code>ffw2d</code> 时，程序开头会打印 <code>Runing on GPU</code> 或 <code>Runing on CPU</code>，以及 Kokkos execution space，可用于确认版本是否生效。<code>ffw2d_run</code> 与 <code>plt</code> 会随模块一起切换，通常不需要重新编译。</p>
+<div class="warn"><b>注意：</b><code>module avail ffw2d</code> 只列出当前环境已部署的版本。如果没有看到 FP32/FP64/CPU，说明该版本尚未安装；可联系环境维护者，或按第 6 章自行编译。</div>
+
+<h2>1.2 直接运行单个算例</h2>
+<pre>module load ffw2d/fp16-gpu
+cd /data/scratch/$USER/ffw2d_demo
+# 确认 ffw2d_input.dat、gfile、密度剖面都在当前目录
+time ffw2d 2&gt;&amp;1 | tee run.log</pre>
+<p>程序会在当前目录读取 <code>ffw2d_input.dat</code>，并在当前目录写出所有结果。也可以用参数指定输入文件：</p>
+<pre>ffw2d my_input.dat</pre>
+<p>运行时屏幕会打印网格信息（<code>nx, ny, dx, dt</code>）、切片起始时间、每 20000 步的进度，以及每个切片完成的信息。首次运行建议先用较小的 <code>nsteps</code>（如 2000–5000）确认网格、天线位置和内存占用正常，再做正式计算。</p>
+
+<div class="note"><b>GPU 使用：</b>直接运行 <code>ffw2d</code> 是单进程，通常只使用一张 GPU（<code>main.cpp</code> 默认取 <code>rank % gpu_count</code>，单进程即 0 号可见 GPU）。需要多卡时见 1.3 或 1.4。</div>
+
+<h2>1.3 用 MPI 同时使用多张 GPU（单个算例）</h2>
+<p>程序底层已做 MPI 适配：切片按 MPI rank 轮转分发，每个进程绑定一张 GPU。</p>
+<pre># 使用 2 个进程 / 2 张 GPU
+mpirun -np 2 ffw2d
+
+# 只使用物理 2、3 号 GPU（对进程可见的编号会重排为 0、1）
+CUDA_VISIBLE_DEVICES=2,3 CUDA_DEVICE_ORDER=PCI_BUS_ID mpirun -np 2 ffw2d</pre>
+<ul>
+<li>切片总数必须大于等于进程数，否则部分进程没有任务。</li>
+<li>不要让多个 rank 共用同一张 GPU：会争抢显存并显著变慢。进程数 ≤ 可见 GPU 数。</li>
+<li>连续模式（<code>turb_mode = 0</code>）只有 1 个切片，用多进程没有收益。</li>
+<li>所有 rank 必须能访问同一个工作目录和同一份输入文件。</li>
+</ul>
+
+<h2>1.4 参数扫描：<code>ffw2d_run</code></h2>
+<p><code>ffw2d_run</code> 是批量启动器：它读取当前目录的输入表单作为模板，为每个参数值创建一个独立子目录，复制输入表单及其引用的文件，修改参数，然后按 GPU 列表排队运行。完整选项与示例可运行 <code>ffw2d_run --help</code> 查看。</p>
+
+<h3>1.4.1 基本用法</h3>
+<pre>ffw2d_run --gpus 0,1 --param turb_m_mode --values 16:2:18</pre>
+<p>含义：使用 0、1 两张 GPU，扫描 <code>turb_m_mode</code>，取值 16、18（<code>起点:步长:终点</code>）。运行结束后得到：</p>
+<pre>turb_m_mode-16/
+turb_m_mode-18/
+ffw2d_run.log</pre>
+<p>每个子目录都是完整算例（输入表单、gfile、密度剖面、全部输出）；<code>ffw2d_run.log</code> 记录每个任务的实时输出、起止时间、单独用时、返回码，以及全部任务的总用时。日志以追加方式写入，多次提交会保留历史记录。</p>
+
+<h3>1.4.2 常用选项</h3>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="24%">选项</th><th>说明</th></tr>
+<tr><td><code>--gpus 0,1</code></td><td>GPU 编号列表，<b>顺序即分配顺序</b>；第一个启动的任务使用列表中的第一张卡。</td></tr>
+<tr><td><code>--param NAME</code></td><td>要扫描的参数名，例如 <code>turb_m_mode</code>、<code>turb_delta_ne</code>、<code>freq_hz</code>。</td></tr>
+<tr><td><code>--values ...</code></td><td>参数值。支持离散值混用与范围：<code>12 18 24</code>、<code>16:18</code>（含端点，步长 1）、<code>16:2:18</code>（起点:步长:终点）。浮点范围同样支持，如 <code>0.005:0.02:0.005</code>。</td></tr>
+<tr><td><code>--runs N</code></td><td>不扫描参数，重复运行同一算例 N 次；目录名为 <code>run-001</code>、<code>run-002</code>……</td></tr>
+<tr><td><code>--jobs N</code></td><td>同时运行的任务数；默认等于 GPU 数，最终并发数取 <code>min(jobs, GPU 数, 任务数)</code>。</td></tr>
+<tr><td><code>--omp-threads N</code></td><td>每个进程的 <code>OMP_NUM_THREADS</code>。优先级：命令行 &gt; 环境变量 &gt; 自动（CPU 核数 / 并发数）。</td></tr>
+<tr><td><code>--files "*.txt" ...</code></td><td>额外复制到每个运行目录的文件或通配符。输入表单中 <code>*_path</code> 与 <code>slice_file_*</code> 引用的文件会自动复制。</td></tr>
+<tr><td><code>--input NAME</code></td><td>模板输入文件名，默认 <code>ffw2d_input.dat</code>。</td></tr>
+<tr><td><code>--command CMD</code></td><td>运行命令，默认 <code>ffw2d</code>；可改为绝对路径或其他包装命令。</td></tr>
+<tr><td><code>--log NAME</code></td><td>汇总日志文件名，默认 <code>ffw2d_run.log</code>。</td></tr>
+<tr><td><code>--dry-run</code></td><td>只打印运行计划与目录名，不实际启动。</td></tr>
+</table>
+
+<h3>1.4.3 范围与列表格式</h3>
+<ul>
+<li><code>--values 16:18</code> → 16、17、18（含端点）。</li>
+<li><code>--values 16:2:18</code> → 16、18（起点:步长:终点）。</li>
+<li><code>--values 0.005:0.02:0.005</code> → 0.005、0.01、0.015、0.02。</li>
+<li>如果模板中该参数是列表（如 <code>turb_m_mode = [126]</code>），启动器会自动把单个值写成 <code>[16]</code>，无需手动加方括号。</li>
+<li>目录名会把非法字符替换为下划线；同名目录已存在时<b>直接删除并重建</b>，不提示。</li>
+</ul>
+
+<h3>1.4.4 GPU 排队与并发</h3>
+<p><code>ffw2d_run</code> 维护一个 GPU 队列：每个任务开始前取一张空闲 GPU，结束后归还。同一张 GPU 同时只会跑一个任务，因此不会出现两个算例抢同一张卡的情况。若任务数多于 GPU 数，多出的任务等待；若 <code>--jobs</code> 小于 GPU 数，则只使用前若干个 GPU。</p>
+
+<div class="warn"><b>注意：</b><code>ffw2d_run</code> 的每个任务只启动一个 <code>ffw2d</code> 进程，不自动使用 MPI。因此“扫描 + 多卡”是<b>多个算例分别占卡</b>；若想让<b>单个算例</b>跨多卡，请直接用 <code>mpirun -np N ffw2d</code>（1.3 节）。不要用 <code>--command "mpirun -np 2 ffw2d"</code> 配合单 GPU 的任务分配，否则两个 rank 会看到同一张卡。</div>
+
+<h3>1.4.5 OMP 线程数</h3>
+<div class="note"><b>提示：</b>对于 <b>GPU 版本</b>，<code>OMP_NUM_THREADS</code> <b>不会影响 GPU 上的 FDTD 计算本身</b>，也不改变物理结果；它只涉及 CPU 主机侧线程以及 CPU 与 GPU 之间的调度和数据搬运。设置它主要是为了避免多个进程在主机端超订。只有 CPU 版本的 OMP 线程数会直接影响计算并行度。</div>
+<p>Kokkos 在 GPU 运行时仍会初始化 OpenMP 主机后端；每张卡对应一个进程，如果每个进程都开满 CPU 线程，会造成主机端严重超订。启动器按以下优先级设置 <code>OMP_NUM_THREADS</code>：</p>
+<ol>
+<li><code>--omp-threads N</code> 明确指定；</li>
+<li>环境变量中已有合法的 <code>OMP_NUM_THREADS</code>；</li>
+<li>自动：<code>max(1, CPU 核数 / 并发任务数)</code>。</li>
+</ol>
+<pre># 明确每个进程 8 个 OMP 线程
+ffw2d_run --gpus 0,1 --omp-threads 8 --param turb_m_mode --values 16:2:18</pre>
+<p>直接运行 <code>ffw2d</code> 时不受启动器管理，可用 <code>export OMP_NUM_THREADS=8</code> 控制。</p>
+
+<h3>1.4.6 推荐流程</h3>
+<ol>
+<li>在 <code>/data/scratch/$USER/</code> 下创建提交目录，准备 <code>ffw2d_input.dat</code> 及引用的 gfile、密度剖面。路径尽量写相对路径，便于复制。</li>
+<li>先 <code>--dry-run</code> 检查目录名和 GPU 分配：<code>ffw2d_run --gpus 0,1 --param turb_m_mode --values 16:2:18 --dry-run</code>。</li>
+<li>用小 <code>nsteps</code> 试跑一个值，确认显存、时间和输出正常。</li>
+<li>正式扫描；用 <code>tail -f ffw2d_run.log</code> 观察进度。</li>
+<li>扫描结束后按第 4 章绘图与后处理。</li>
+</ol>
+
+<h2>1.5 运行时间与资源估算</h2>
+<ul>
+<li>单切片耗时大致与 <code>nsteps × nx × ny</code> 成正比；<code>xy_div</code> 加倍会使网格数约变为 4 倍、时间步减半，总耗时约变为 8 倍。</li>
+<li>FP16 显存占用约为 FP32 的一半；若出现显存不足，优先降低 <code>xy_div</code>、缩小 <code>R/Z</code> 范围或减少并发任务。</li>
+<li>每个算例的二维场文本文件可能达到上百 MB；批量扫描前检查磁盘配额。</li>
+<li>用 <code>nvidia-smi</code> 观察 GPU 利用率和显存；用 <code>top</code> 观察 CPU 线程数是否超订。</li>
+<li>服务器提供 Web 管理界面：<a href="http://refl.heihh.top:8088">http://refl.heihh.top:8088</a>，普通用户可查看 CPU、内存、GPU 使用率和显存等资源信息；该界面仅用于查看资源，不用于提交任务。</li>
+</ul>
+
+<!-- ==================== 2. 输入 ==================== -->
+<h1 style="page-break-before: always">2. 输入文件与参数说明</h1>
+
+<h2>2.1 运行所需文件</h2>
+<p>一次运行至少需要以下三个输入（均放在运行目录下，或使用绝对路径）：</p>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="26%">文件</th><th>作用</th></tr>
+<tr><td><code>ffw2d_input.dat</code></td><td>参数输入表单；程序默认读取当前目录下的该文件，也可用 <code>ffw2d 其他文件名</code> 指定。</td></tr>
+<tr><td><code>gfile</code></td><td>EFIT 平衡文件，提供磁轴、磁面、<code>B_t</code> 与极向磁通信息。示例：<code>g107137.010200</code>。</td></tr>
+<tr><td>一维密度剖面</td><td>电子密度 <code>n_e(rho)</code>，单位 <b>1e19 m<sup>-3</sup></b>，横坐标为归一化极向磁通半径 <code>rho</code>。示例：<code>ne_107137_10s.txt</code>。</td></tr>
+</table>
+<p>可直接复制测试案例作为起点：</p>
+<pre>cp /data/envs/FFW2D/1.0.0GPU_base/test/ffw2d_input.dat .
+cp /data/envs/FFW2D/1.0.0GPU_base/test/g107137.010200 .
+cp /data/envs/FFW2D/1.0.0GPU_base/test/ne_107137_10s.txt .</pre>
+<p><code>test/</code> 目录中还包含 <code>ne_vacuum.txt</code> 与 <code>help</code>，可用于真空对照或快速查看命令。</p>
+
+<div class="note"><b>说明：</b><code>temperature_prof_path</code> 在当前版本中仅保留字段，程序不会读取温度剖面；填一个存在的文件名即可，不影响结果。</div>
+
+<h2>2.2 输入表单语法</h2>
+<ul>
+<li>每行一个参数：<code>key = value</code>；<code>#</code> 之后为注释。</li>
+<li>列表用方括号：<code>turb_m_mode = [126]</code>、<code>antenna_rx_R = [2.65,2.62,2.62,2.62]</code>。</li>
+<li>字符串不加引号；路径可以写相对路径或绝对路径。</li>
+<li>所有键都必须存在（<code>utils.hpp</code> 逐个读取）；缺少必需键会报 <code>parse error</code>。只有四个喇叭长度/角度键可省略，程序会给默认值。</li>
+</ul>
+
+<div class="warn"><b>重要：</b>即使当前使用 <code>turb_mode = 0</code> 或 <code>1</code>，<code>slice_file_R</code>、<code>slice_file_Z</code>、<code>slice_file_ne2d</code>、<code>slice_file_dt</code> 也必须保留在表单中（值可随意填），否则解析会失败。对应的切片文件只在 <code>turb_mode = 2</code> 时才会真正读取。</div>
+
+<h2>2.3 参数总表</h2>
+<p>下表按功能分组列出全部参数。<b>取值</b>列中的“列表”表示方括号形式，元素个数必须满足要求。</p>
+
+<h3>2.3.1 极化模式</h3>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="26%">参数</th><th width="49%">含义</th><th width="25%">取值 / 单位</th></tr>
+<tr><td><code>mode</code></td><td>波极化模式。O 模使用 <code>OMode_Core.hpp</code>，X 模使用 <code>XMode_Core.hpp</code>。</td><td><code>"O"</code> 或 <code>"X"</code></td></tr>
+</table>
+
+<h3>2.3.2 平衡位形与密度剖面</h3>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="26%">参数</th><th width="49%">含义</th><th width="25%">取值 / 单位</th></tr>
+<tr><td><code>gfile_path</code></td><td>EFIT gfile 路径。提供磁轴 <code>(Rmaxis, Zmaxis)</code>、中心半径、中心磁场、磁面与 <code>rho</code> 映射。</td><td>字符串路径</td></tr>
+<tr><td><code>density_prof_path</code></td><td>一维电子密度剖面 <code>n_e(rho)</code>，用于 <code>turb_mode = 0/1</code>。支持两列（rho, ne）或两行格式；数值单位 1e19 m<sup>-3</sup>。</td><td>字符串路径</td></tr>
+<tr><td><code>temperature_prof_path</code></td><td>电子温度剖面路径；<b>当前版本保留但未使用</b>。</td><td>字符串路径</td></tr>
+<tr><td><code>R0</code></td><td>磁轴大半径。若 &gt; 0，覆盖 gfile 中的值。</td><td>m；<code>-1</code> 表示不覆盖</td></tr>
+<tr><td><code>Bt0</code></td><td>磁轴处环向磁场。若 &gt; 0，覆盖 gfile 中的值。</td><td>T；<code>-1</code> 表示不覆盖</td></tr>
+<tr><td><code>a</code></td><td>等离子体小半径。若 &gt; 0，覆盖 gfile 中的值。</td><td>m；<code>-1</code> 表示不覆盖</td></tr>
+</table>
+
+<h3>2.3.3 数值网格与时间步</h3>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="26%">参数</th><th width="49%">含义</th><th width="25%">取值 / 单位</th></tr>
+<tr><td><code>nsteps</code></td><td>每个切片的 FDTD 时间步数。<code>sweep = 1</code> 时被 <code>ceil(T_sweep/dt)</code> 覆盖。</td><td>整数</td></tr>
+<tr><td><code>R_min</code>, <code>R_max</code></td><td>模拟盒的径向范围。</td><td>m</td></tr>
+<tr><td><code>Z_min</code>, <code>Z_max</code></td><td>模拟盒的纵向范围。</td><td>m</td></tr>
+<tr><td><code>xy_div</code></td><td>每个真空波长划分的网格数：<code>dx = dy = lambda / xy_div</code>，<code>lambda = c / f</code>。数值越大分辨率越高、显存越大。</td><td>正整数，常用 20–40</td></tr>
+<tr><td><code>dtfactor</code></td><td>时间步因子：<code>dt = dx / (2c) / dtfactor</code>。为负时自动选择：O 模除以 2，X 模除以 3。常用 1。</td><td>整数；&lt; 0 为自动</td></tr>
+<tr><td><code>R_metal</code></td><td>金属壁/限制器半径。当 <code>R_metal &gt; R_min</code> 时，该半径处连续 3 个网格设为金属，并把局部密度置零。</td><td>m；&lt;= R_min 表示不设置</td></tr>
+</table>
+
+<h3>2.3.4 微波源与扫频</h3>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="26%">参数</th><th width="49%">含义</th><th width="25%">取值 / 单位</th></tr>
+<tr><td><code>freq_hz</code></td><td>固定源频率；<code>sweep = 0</code> 时使用。也决定网格 <code>dx</code>。</td><td>Hz，如 <code>84.8e9</code></td></tr>
+<tr><td><code>sweep</code></td><td>频率模式：0 = 固定频率；1 = 从 <code>f_start</code> 到 <code>f_end</code> 的线性 chirp。扫频时网格按中心频率 <code>(f_start+f_end)/2</code> 生成，实际步数由 <code>T_sweep/dt</code> 决定。</td><td>0 / 1</td></tr>
+<tr><td><code>VacuumCalibration</code></td><td>真空校准：1 = 在扫频时把等离子体密度置零，用于标定天线/真空响应。<b>仅建议与 <code>sweep = 1</code> 搭配</b>。</td><td>0 / 1</td></tr>
+<tr><td><code>f_start</code>, <code>f_end</code></td><td>chirp 起止频率；仅 <code>sweep = 1</code> 使用。</td><td>Hz</td></tr>
+<tr><td><code>T_sweep</code></td><td>chirp 持续时间；仅 <code>sweep = 1</code> 使用，并决定实际步数。</td><td>s</td></tr>
+</table>
+
+<h3>2.3.5 碰撞频率</h3>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="26%">参数</th><th width="49%">含义</th><th width="25%">取值 / 单位</th></tr>
+<tr><td><code>vc_mode</code></td><td>= 0 时使用 <code>vc_constant</code>；取其他值（如 1）时使用程序内置的 <code>5e6</code>。</td><td>0 / 1（或任意非 0）</td></tr>
+<tr><td><code>vc_constant</code></td><td>常数电子碰撞频率，<code>vc_mode = 0</code> 时生效。</td><td>s<sup>-1</sup></td></tr>
+</table>
+
+<h3 style="page-break-before: always">2.3.6 湍流参数</h3>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="26%">参数</th><th width="49%">含义</th><th width="25%">取值 / 单位</th></tr>
+<tr><td><code>turb_mode</code></td><td>湍流模式：<b>0</b> 连续模式（单切片，可在时间推进中叠加解析湍流）；<b>1</b> 解析切片模式（每个时间片叠加一组解析分量）；<b>2</b> 外部切片模式（每个切片读入用户提供的二维密度）。</td><td>0 / 1 / 2</td></tr>
+<tr><td><code>turb_slice</code></td><td>每个周期的切片数。模式 1/2 的总切片数 = <code>turb_slice × turb_period</code>（模式 2 强制 <code>turb_period = 1</code>）。</td><td>正整数</td></tr>
+<tr><td><code>turb_period</code></td><td>周期数；仅模式 1 使用。总切片数随之相乘。</td><td>正整数</td></tr>
+<tr><td><code>turb_num</code></td><td>解析湍流分量个数。<code>0</code> 表示模式 1 不加解析湍流。</td><td>整数 ≥ 0</td></tr>
+<tr><td><code>turb_fre</code></td><td>每个分量的频率，列表长度 ≥ <code>turb_num</code>。最大频率决定切片时间间隔：<code>delta_t = 1/(max(turb_fre) × turb_slice)</code>。</td><td>列表，Hz</td></tr>
+<tr><td><code>turb_m_mode</code></td><td>每个分量的极向模数 <code>m</code>（<code>m = k_theta × radius</code>）。</td><td>列表，无量纲</td></tr>
+<tr><td><code>turb_rho_c</code></td><td>每个分量的径向中心（归一化磁通半径）。随机背景分量使用列表第一个值。</td><td>列表，0–1</td></tr>
+<tr><td><code>turb_delta_r</code></td><td>每个分量的高斯径向包络宽度（以 <code>rho</code> 计）。</td><td>列表</td></tr>
+<tr><td><code>turb_delta_ne</code></td><td>每个分量的相对密度幅度 <code>delta_ne / n_e0</code>；<code>0.005</code> 表示 0.5%。</td><td>列表</td></tr>
+<tr><td><code>turb_rand</code></td><td>= 1 时，在给定分量之外再叠加 20 个随机分量（随机 <code>m</code>、<code>k_r</code>、相位、频率、包络）。</td><td>0 / 1</td></tr>
+<tr><td><code>turb_rand_delta_ne</code></td><td>随机背景分量的相对密度幅度。</td><td>无量纲</td></tr>
+<tr><td><code>turb_rand_m_range</code></td><td>随机分量的极向模数范围 <code>[min, max]</code>。<b>必须始终为两个元素</b>，即使 <code>turb_rand = 0</code>。</td><td>两元素列表</td></tr>
+<tr><td><code>turb_rand_kr_range</code></td><td>随机分量的径向波数范围 <code>[min, max]</code>。<b>必须始终为两个元素</b>。</td><td>两元素列表</td></tr>
+<tr><td><code>slice_file_R</code></td><td>模式 2：切片网格的 R 坐标一维文件。</td><td>字符串路径</td></tr>
+<tr><td><code>slice_file_Z</code></td><td>模式 2：切片网格的 Z 坐标一维文件。</td><td>字符串路径</td></tr>
+<tr><td><code>slice_file_ne2d</code></td><td>模式 2：二维密度切片文件前缀；第 <code>i</code> 个切片读取 <code>&lt;prefix&gt;_&lt;i&gt;</code>。</td><td>字符串前缀</td></tr>
+<tr><td><code>slice_file_dt</code></td><td>模式 2：相邻切片的时间间隔，输入单位为 <b>ms</b>，程序内部除以 1000 转为秒。</td><td>ms</td></tr>
+</table>
+
+<div class="warn"><b>列表长度：</b><code>turb_fre</code>、<code>turb_m_mode</code>、<code>turb_rho_c</code>、<code>turb_delta_r</code>、<code>turb_delta_ne</code> 都必须至少包含 <code>turb_num</code> 个元素，否则会越界读取。建议让所有列表长度都等于 <code>turb_num</code>。</div>
+<div class="note"><b>兼容字段：</b><code>turb_ktheta</code> 在 <code>utils.hpp</code> 中仍会被解析，但当前求解器不使用它；可以保留为空列表或删除该行（不读取时不会报错）。</div>
+
+<h3>2.3.7 发射天线</h3>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="26%">参数</th><th width="49%">含义</th><th width="25%">取值 / 单位</th></tr>
+<tr><td><code>antenna_launch_R</code></td><td>发射喇叭中心 R 坐标。</td><td>m</td></tr>
+<tr><td><code>antenna_launch_Z</code></td><td>发射喇叭中心 Z 坐标。</td><td>m</td></tr>
+<tr><td><code>antenna_launch_angle</code></td><td>发射角：0° 水平向左，正角向上，负角向下。</td><td>deg</td></tr>
+<tr><td><code>antenna_horn_length</code></td><td>发射喇叭喉部到口面的长度；&lt;= 0 时使用默认尺寸（约 120 个网格，当前网格下约 2.1 cm）。</td><td>m；可省略</td></tr>
+<tr><td><code>antenna_horn_angle</code></td><td>发射喇叭半张角。</td><td>deg；可省略，默认 12</td></tr>
+</table>
+
+<h3>2.3.8 接收天线</h3>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="26%">参数</th><th width="49%">含义</th><th width="25%">取值 / 单位</th></tr>
+<tr><td><code>rx_num</code></td><td>接收天线数量。程序只使用各接收列表的前 <code>rx_num</code> 个元素。</td><td>整数</td></tr>
+<tr><td><code>antenna_rx_horn_length</code></td><td>接收喇叭长度；&lt;= 0 使用默认尺寸。</td><td>m；可省略</td></tr>
+<tr><td><code>antenna_rx_horn_angle</code></td><td>接收喇叭半张角。</td><td>deg；可省略，默认 12</td></tr>
+<tr><td><code>antenna_rx_R</code></td><td>各接收喇叭中心的 R 坐标。列表长度必须 ≥ <code>rx_num</code>。</td><td>列表，m</td></tr>
+<tr><td><code>antenna_rx_Z</code></td><td>各接收喇叭中心的 Z 坐标。列表长度必须 ≥ <code>rx_num</code>。</td><td>列表，m</td></tr>
+<tr><td><code>antenna_rx_angle</code></td><td>各接收喇叭的倾角。列表长度必须 ≥ <code>rx_num</code>。</td><td>列表，deg</td></tr>
+</table>
+
+<h3>2.3.9 输出与吸收边界</h3>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="26%">参数</th><th width="49%">含义</th><th width="25%">取值 / 单位</th></tr>
+<tr><td><code>output_interval</code></td><td>每 N 步保存一帧二维场快照到 <code>ffw2d_evolution.h5</code>；0 表示关闭。<b>仅在连续模式 <code>turb_mode = 0</code> 生效。</b></td><td>整数步数</td></tr>
+<tr><td><code>pml_cells</code></td><td>PML 吸收层厚度（网格数）。越大吸收越好，但有效计算区域变小。</td><td>整数，常用 16–32</td></tr>
+</table>
+
+<h2>2.4 参数一致性检查清单</h2>
+<ol>
+<li>所有必需键都存在；列表格式正确（方括号、逗号分隔）。</li>
+<li><code>turb_num</code> ≤ 各 <code>turb_*</code> 列表长度；<code>turb_rand_m_range</code> / <code>turb_rand_kr_range</code> 始终为两个元素。</li>
+<li><code>rx_num</code> ≤ <code>antenna_rx_R/Z/angle</code> 列表长度。</li>
+<li>模式 2：<code>slice_file_ne2d_0 ... _N-1</code> 存在，且维数与 <code>slice_file_R/Z</code> 一致；<code>slice_file_dt</code> 单位为 ms。</li>
+<li><code>R_min &lt; R_max</code>、<code>Z_min &lt; Z_max</code>；<code>R_metal</code> 在模拟盒内（若要设置金属壁）。</li>
+<li>想做幅相统计时，仿真时间 <code>nsteps × dt</code> 需要覆盖后处理的时间窗（默认 12 ns 之后），否则统计样本为空。</li>
+</ol>
+
+<div class="note"><b>关于 <code>nsteps</code> 与 12 ns：</b>绘图脚本默认只统计 <code>time &gt; 12 ns</code> 的数据。以示例网格（<code>f = 84.8 GHz</code>、<code>xy_div = 20</code>）估算，<code>dt ≈ 0.295 ps</code>，<code>nsteps = 10000</code> 只有约 2.95 ns。此时 <code>plt</code> 打印的 sigma 可能为 NaN。做统计分析时请把 <code>nsteps</code> 增大到至少约 50000（约 14.8 ns），或按自己的时间窗修改脚本中的 12。</div>
+
+<!-- ==================== 3. 输出 ==================== -->
+<h1 style="page-break-before: always">3. 输出文件说明</h1>
+
+<h2>3.1 文件清单</h2>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="27%">文件</th><th width="20%">维度 / 单位</th><th>含义</th></tr>
+<tr><td><code>Basic_Par.dat</code></td><td>4 个数</td><td><code>[freq_hz, total_slices, nsteps, rx_num]</code>。注意 <code>nsteps</code> 是输入值；<code>sweep = 1</code> 时实际步数由 <code>T_sweep/dt</code> 决定。</td></tr>
+<tr><td><code>gr.dat</code></td><td>8 个数</td><td><code>[Rmin, Rmaxis, Rcenter, Bcenter, (npml+3)·dx, f_start, f_end, T_sweep]</code>。</td></tr>
+<tr><td><code>time.dat</code></td><td><code>nsteps</code>，ns</td><td>每个时间步对应的物理时间（仅切片 0 写）。</td></tr>
+<tr><td><code>time_slice.dat</code></td><td><code>total_slices</code>，s</td><td>各切片起始时间 <code>delta_t_slice × i</code>。绘图时通常乘以 1000 转成 ms。</td></tr>
+<tr><td><code>IQ_Isig_&lt;i&gt;.dat</code><br><code>IQ_Qsig_&lt;i&gt;.dat</code></td><td><code>rx_num × nsteps</code></td><td>第 <code>i</code> 个切片的 I/Q 解调信号，空格分隔的文本矩阵。连续模式或扫频模式写无后缀的 <code>IQ_Isig.dat</code> / <code>IQ_Qsig.dat</code>。</td></tr>
+<tr><td><code>receive_E.dat</code></td><td><code>rx_num × nsteps</code></td><td>各接收点的原始电场时间序列（切片 0）。</td></tr>
+<tr><td><code>Edis.dat</code></td><td><code>nx × ny</code></td><td>最后一个时间步的 <code>E_y</code> 二维场（切片 0）。</td></tr>
+<tr><td><code>Exdis.dat</code> / <code>Eydis.dat</code> / <code>Hzdis.dat</code></td><td><code>nx × ny</code></td><td>X 模的 <code>E_x</code>、<code>E_y</code>、<code>H_z</code> 二维场（切片 0）。</td></tr>
+<tr><td><code>Hxdis.dat</code> / <code>Hydis.dat</code></td><td><code>nx × ny</code></td><td>O 模的 <code>H_x</code>、<code>H_y</code> 二维场（切片 0）。</td></tr>
+<tr><td><code>ne_2d.dat</code></td><td><code>nx × ny</code>，m<sup>-3</sup></td><td>叠加湍流后的电子密度（切片 0）。</td></tr>
+<tr><td><code>ne_2d_0.dat</code></td><td><code>nx × ny</code>，m<sup>-3</sup></td><td>未叠加湍流的背景密度（切片 0）。</td></tr>
+<tr><td><code>rho_2d.dat</code></td><td><code>nx × ny</code></td><td>归一化极向磁通半径 <code>rho</code> 二维分布。</td></tr>
+<tr><td><code>R.dat</code> / <code>Z.dat</code></td><td><code>nx</code> / <code>ny</code></td><td>网格坐标向量（m）。</td></tr>
+<tr><td><code>antenna_geo.dat</code></td><td><code>nx × ny</code></td><td>金属掩膜：1 表示金属/喇叭边界，0 表示真空/等离子体。</td></tr>
+<tr><td><code>ffw2d_evolution.h5</code></td><td>HDF5</td><td>连续模式且 <code>output_interval &gt; 0</code> 时写出，包含 <code>Edis</code>、<code>ne_2d</code> 的时间序列帧。</td></tr>
+<tr><td><code>evo.dat</code></td><td>2 个整数</td><td><code>[output_interval, nsteps]</code>。</td></tr>
+</table>
+
+<h2>3.2 关于“只有切片 0 有场文件”</h2>
+<p>为了节省磁盘，只有起始时间为 0 的切片（即 <code>slice_id = 0</code>）会写共享文件：<code>R.dat</code>、<code>Z.dat</code>、<code>Edis.dat</code>、<code>ne_2d*.dat</code>、<code>rho_2d.dat</code>、<code>antenna_geo.dat</code>、<code>receive_E.dat</code>、<code>time.dat</code>。其他切片只写各自的 <code>IQ_Isig_&lt;i&gt;.dat</code> / <code>IQ_Qsig_&lt;i&gt;.dat</code>。因此：</p>
+<ul>
+<li>查看二维场时，看的是切片 0 的场；</li>
+<li>查看某个切片的 IQ 时，直接读对应的 <code>_i</code> 文件；</li>
+<li>绘图脚本 <code>plt</code> 依赖这些共享场文件，所以应在包含切片 0 输出的目录中运行（例如每个 <code>ffw2d_run</code> 算例目录都满足）。</li>
+</ul>
+
+<h2>3.3 切片时间关系</h2>
+<ul>
+<li><b>模式 1</b>：<code>delta_t_slice = 1 / (max(turb_fre) × turb_slice)</code>，第 <code>i</code> 个切片的起始时间为 <code>i × delta_t_slice</code>，单位秒。</li>
+<li><b>模式 2</b>：<code>delta_t_slice = slice_file_dt / 1000</code>，其中 <code>slice_file_dt</code> 以 ms 输入，转换后单位为秒。</li>
+<li><b>模式 0</b>：只有一个切片，起始时间为 0。</li>
+<li>每个切片内部仍按 <code>nsteps</code> 和 <code>dt</code> 推进；<code>time.dat</code> 给出切片 0 内部的时间轴。</li>
+</ul>
+
+<h2>3.4 数据读取示例</h2>
+<pre>import numpy as np
+
+# 二维场与坐标
+R = np.loadtxt('R.dat')          # (nx,)
+Z = np.loadtxt('Z.dat')          # (ny,)
+Ey = np.loadtxt('Edis.dat')      # (nx, ny)
+ne = np.loadtxt('ne_2d.dat')     # (nx, ny), m^-3
+
+# IQ：每行一个接收通道
+I = np.loadtxt('IQ_Isig_0.dat')  # (rx_num, nsteps)
+Q = np.loadtxt('IQ_Qsig_0.dat')
+time_ns = np.loadtxt('time.dat') # (nsteps,)
+A = I + 1j * Q</pre>
+
+<!-- ==================== 4. 绘图 ==================== -->
+<h1 style="page-break-before: always">4. 绘图与后处理</h1>
+
+<p>模块加载后，<code>plt</code>、<code>pltslice</code> 已在 <code>PATH</code> 中。它们都是 <code>bash</code> 包装脚本，实际执行 <code>$FFW2D_ROOT/plt/</code> 下的 Python 脚本。可用 <code>which plt</code> 查看路径，用编辑器阅读 <code>plt.py</code>、<code>pltslice.py</code> 并按需修改。绘图依赖 <code>numpy</code>、<code>matplotlib</code>、<code>scipy</code>；若提示缺少模块，请激活装有这些包的 Python 环境。</p>
+
+<h2>4.1 <code>plt</code>：单个切片/单算例总览</h2>
+<pre>cd /data/scratch/$USER/ffw2d_demo/turb_m_mode-16
+plt        # 连续模式或扫频模式：读取 IQ_Isig.dat / IQ_Qsig.dat
+plt 0      # 切片模式：读取第 0 个切片的 IQ_Isig_0.dat / IQ_Qsig_0.dat</pre>
+<p><code>plt</code> 会读取当前目录的 <code>R.dat</code>、<code>Z.dat</code>、<code>Edis.dat</code>、<code>receive_E.dat</code>、<code>ne_2d.dat</code>、<code>ne_2d_0.dat</code>、<code>rho_2d.dat</code>、<code>time.dat</code>、<code>antenna_geo.dat</code> 以及指定的 IQ 文件，生成三组图：</p>
+<ol>
+<li><b>二维场与密度</b>：等离子体密度、相对密度起伏 <code>dne/ne0</code>、<code>rho</code> 等值线与电场/金属边界。</li>
+<li><b>中平面剖面</b>：<code>ne(R)</code> 与电场包络随 <code>rho</code> 的变化。</li>
+<li><b>时域信号</b>：原始接收电场、IQ 复数 FFT、IQ 幅度 FFT、IQ 相位、IQ 幅度随时间变化。</li>
+</ol>
+<p>脚本还会在终端打印每个通道的统计量：</p>
+<pre>ch = 0, sigma_A = ..., sigma_phase = ..., sigma_E = ...</pre>
+<p>其中 <code>sigma_A</code> 为幅度相对标准差，<code>sigma_phase</code> 为相位标准差，<code>sigma_E = sqrt(sigma_A^2 + sigma_phase^2)</code>。统计窗口默认从 12 ns 开始（见 2.4 节关于 <code>nsteps</code> 的提示）。</p>
+
+<div class="note"><b>切片模式为什么用 <code>plt 0</code>：</b><code>plt</code> 需要二维场文件，而这些文件只有切片 0 写出；加参数 <code>0</code> 让脚本读取 <code>IQ_Isig_0.dat</code> 而不是无后缀文件。想看第 3 个切片的 IQ，可运行 <code>plt 3</code>，但二维场仍是切片 0 的。</div>
+
+<h2>4.2 <code>pltslice</code>：所有切片的幅相序列</h2>
+<pre>cd /data/scratch/$USER/ffw2d_demo/turb_m_mode-16
+pltslice</pre>
+<p><code>pltslice</code> 读取 <code>Basic_Par.dat</code>（接收数、总切片数）、<code>time_slice.dat</code>、<code>time.dat</code> 以及全部 <code>IQ_Isig_&lt;i&gt;.dat</code> / <code>IQ_Qsig_&lt;i&gt;.dat</code>，对每个切片的最后时刻提取幅度与相位，得到随切片时间的曲线，并做 FFT。输出四幅图：</p>
+<ul>
+<li>相位随切片时间（ms）；</li>
+<li>IQ 幅度随切片时间；</li>
+<li>IQ 复数信号的频谱；</li>
+<li>IQ 幅度的频谱。</li>
+</ul>
+<p>脚本默认只画前两个通道的图例（<code>P1</code>、<code>P2</code>），接收数更多时图例不完整但不影响曲线；可自行修改 <code>pltslice.py</code> 中的图例与频率范围。</p>
+
+<h2>4.3 自定义后处理</h2>
+<p>所有输出都是纯文本（HDF5 除外），可直接用 <code>numpy.loadtxt</code> 读取。常用步骤：</p>
+<pre>import numpy as np
+from scipy.signal import butter, filtfilt
+I = np.loadtxt('IQ_Isig_0.dat')   # (nant, nsteps)
+Q = np.loadtxt('IQ_Qsig_0.dat')
+t = np.loadtxt('time.dat') / 1e9  # ns -> s
+# 4 阶低通，截止 3 GHz
+b, a = butter(4, 3e9 / (0.5 / (t[1] - t[0])), btype='low')
+I = filtfilt(b, a, I, axis=1)
+Q = filtfilt(b, a, Q, axis=1)
+A = I + 1j * Q
+amp = np.abs(A)
+phase = np.unwrap(np.angle(A), axis=1)
+mask = np.loadtxt('time.dat') &gt; 12
+sa = amp[:, mask].std(axis=1, ddof=1) / amp[:, mask].mean(axis=1)
+sp = phase[:, mask].std(axis=1, ddof=1)
+se = np.sqrt(sa**2 + sp**2)
+print(sa, sp, se)</pre>
+<p><code>getIQ.py</code> 中已封装了同样的 <code>dealIQ</code> 低通函数，可直接 <code>import getIQ</code> 使用。</p>
+
+<h2>4.4 无图形界面的服务器</h2>
+<p>绘图脚本最后调用 <code>plt.show()</code>。如果通过 SSH 登录且没有 X11 转发，窗口不会弹出。可以：</p>
+<ul>
+<li>使用 <code>ssh -X</code> / <code>ssh -Y</code> 登录并确保本地有 X server；</li>
+<li>或设置 <code>export MPLBACKEND=Agg</code>，并在脚本末尾把 <code>plt.show()</code> 改成 <code>plt.savefig('fig.png', dpi=200)</code>；</li>
+<li>或复制结果到本地工作站绘图。</li>
+</ul>
+
+<!-- ==================== 5. 代码概览 ==================== -->
+<h1 style="page-break-before: always">5. 代码与功能概览</h1>
+
+<h2>5.1 FFW2D 做什么</h2>
+<p>FFW2D 是托卡马克极向截面内的二维全波 FDTD 程序，用于模拟微波在等离子体中的传播、反射、吸收与接收。程序支持：</p>
+<ul>
+<li><b>两种极化</b>：O 模（<code>mode = O</code>）与 X 模（<code>mode = X</code>）。</li>
+<li><b>真实平衡位形</b>：读取 EFIT gfile，获得磁轴、磁面、极向磁通归一化半径 <code>rho</code> 与磁场分布。</li>
+<li><b>天线建模</b>：发射喇叭与多个接收喇叭的金属边界、发射源与接收点。</li>
+<li><b>解析湍流</b>：在密度场上叠加一组具有高斯径向包络、极向模数 <code>m</code>、径向波数 <code>k_r</code> 与频率的解析密度扰动。</li>
+<li><b>外部二维密度切片</b>：每个时间片直接读入用户提供的二维密度场（<code>turb_mode = 2</code>）。</li>
+<li><b>IQ 接收</b>：对接收电场做正交解调，输出 I/Q 两路信号，便于计算幅相起伏。</li>
+<li><b>GPU 加速</b>：Kokkos + CUDA 后端；默认 FP16 存储，可用 MPI 将切片分发到多张 GPU。</li>
+</ul>
+
+<h2>5.2 目录与主要文件</h2>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="26%">文件 / 目录</th><th>作用</th></tr>
+<tr><td><code>main.cpp</code></td><td>程序入口：初始化 MPI、绑定 GPU、初始化 Kokkos、读取输入表单、按 MPI rank 分发切片、写出 <code>Basic_Par.dat</code>。</td></tr>
+<tr><td><code>SliceSimulator.hpp</code></td><td>核心调度：每个切片的网格构建、gfile/密度剖面读取、金属壁、湍流叠加、FDTD 时间推进、接收信号解调与输出。</td></tr>
+<tr><td><code>OMode_Core.hpp</code></td><td>O 模 FDTD 更新核（场分量与电流推进）。</td></tr>
+<tr><td><code>XMode_Core.hpp</code></td><td>X 模 FDTD 更新核（含 <code>Ex/Ey/Hz</code> 等分量）。</td></tr>
+<tr><td><code>AntGeo.hpp</code></td><td>发射/接收喇叭几何、金属掩膜、源点与接收点索引。</td></tr>
+<tr><td><code>readGfile.hpp</code></td><td>EFIT gfile 解析、磁面与 <code>rho</code> 映射、密度剖面映射。</td></tr>
+<tr><td><code>utils.hpp</code></td><td><code>InputParameters</code> 结构体、输入文件解析、一维剖面/二维网格读取与插值。</td></tr>
+<tr><td><code>FDTD_Config.hpp</code></td><td>FDTD 配置结构体（<code>nx, ny, npml, dx, dy, dt, vc, f</code>）。</td></tr>
+<tr><td><code>PrecisionTypes.hpp</code></td><td>浮点精度定义：<code>Real</code> 与 <code>Real_big</code>。默认 FP16。</td></tr>
+<tr><td><code>data_saver.hpp</code></td><td>文本格式一维/二维数据输出（<code>save_1d</code>、<code>save_2d</code>）。</td></tr>
+<tr><td><code>data_saver_real.hpp</code></td><td>HDF5 演化场输出（<code>ffw2d_evolution.h5</code>）。</td></tr>
+<tr><td><code>CMakeLists.txt</code></td><td>CMake 构建脚本，链接 Kokkos、MPI、HDF5。</td></tr>
+<tr><td><code>build/</code></td><td>源码自带的编译目录（只读参考）；普通用户请按 6.2 节在 <code>/data/scratch/$USER/</code> 下新建构建目录。</td></tr>
+<tr><td><code>exe/ffw2d16_gpu/</code></td><td>部署的 GPU 可执行文件与绘图脚本；模块将其加入 <code>PATH</code>。</td></tr>
+<tr><td><code>exe/run/</code></td><td><code>ffw2d_run</code> 参数扫描工具及其帮助文件。</td></tr>
+<tr><td><code>plt/</code></td><td>绘图脚本：<code>plt</code>、<code>pltslice</code> 及对应 <code>.py</code>。</td></tr>
+<tr><td><code>test/</code></td><td>最小测试案例：输入表单、gfile、密度剖面。</td></tr>
+</table>
+
+<h2>5.3 一次运行的内部流程</h2>
+<ol>
+<li><b>读取输入</b>：<code>main.cpp</code> 从当前目录的 <code>ffw2d_input.dat</code>（或命令行参数指定文件）解析全部参数。</li>
+<li><b>确定切片数</b>：连续模式 1 个切片；解析湍流/外部切片模式为 <code>turb_slice × turb_period</code>（模式 2 强制周期为 1）。</li>
+<li><b>MPI 分发</b>：第 <code>rank</code> 个进程处理编号 <code>rank, rank+size, rank+2·size, …</code> 的切片。每个进程绑定一张 GPU。</li>
+<li><b>单切片初始化</b>：读取 gfile 与密度剖面；构建 <code>R-Z</code> 网格；计算 <code>rho</code>、<code>theta</code>、磁场与金属壁；生成本切片的密度场。</li>
+<li><b>FDTD 推进</b>：按 <code>nsteps</code> 步推进；每步在源点注入正弦信号；记录接收点电场。</li>
+<li><b>IQ 解调</b>：用源相位对接收电场做正交解调，得到 I/Q 两路信号。</li>
+<li><b>输出</b>：每个切片写自己的 <code>IQ_Isig_&lt;i&gt;.dat</code> / <code>IQ_Qsig_&lt;i&gt;.dat</code>；切片 0 额外写共享的场文件、坐标、密度等。</li>
+</ol>
+
+<h2>5.4 并行模型</h2>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="24%">场景</th><th>行为</th></tr>
+<tr><td>直接运行 <code>ffw2d</code></td><td>单进程，通常使用一张 GPU；所有切片在当前进程内串行计算。</td></tr>
+<tr><td><code>mpirun -np N ffw2d</code></td><td>N 个 MPI 进程，每个进程一张 GPU，切片按 rank 轮转分发。适合切片数 ≥ N 的情况。</td></tr>
+<tr><td><code>ffw2d_run</code></td><td>参数扫描启动器：每个参数值一个独立目录、一个独立 <code>ffw2d</code> 进程，按 GPU 列表排队并发，不自动使用 MPI。</td></tr>
+</table>
+
+<div class="note"><b>提示：</b>连续模式（<code>turb_mode = 0</code>）只有 1 个切片，多 GPU 没有可并行的切片；需要多卡时请使用切片模式，或同时提交多个独立算例。</div>
+
+<!-- ==================== 6. 编译 ==================== -->
+<h1 style="page-break-before: always">6. 环境、依赖与编译</h1>
+
+<div class="note"><b>只关心运行：</b>可以跳过本章。运行所需的模块加载与版本选择见 1.1 节；只有需要从源码构建、修改精度或排查编译问题时才需要阅读本章。</div>
+
+<h2>6.1 加载环境模块</h2>
+<p>服务器已部署好 GCC、OpenMPI、HDF5 及 FFW2D 可执行文件。编译前加载模块（版本选择见 1.1 节，把下面的 <code>fp16-gpu</code> 换成目标版本即可）：</p>
+<pre>module load ffw2d/fp16-gpu</pre>
+<p>该模块会：</p>
+<ul>
+<li>加载 <code>gcc/13.3</code>、<code>mpi/openmpi/4.1.6</code>、<code>hdf5/1.14.6-parallel</code>；</li>
+<li>把 <code>/data/envs/FFW2D/1.0.0GPU_base/exe/ffw2d16_gpu</code>、<code>plt</code>、<code>exe/run</code> 加入 <code>PATH</code>；</li>
+<li>设置 <code>FFW2D_ROOT=/data/envs/FFW2D/1.0.0GPU_base</code>。</li>
+</ul>
+<p>检查是否生效：</p>
+<pre>which ffw2d
+which ffw2d_run
+which plt
+echo $FFW2D_ROOT</pre>
+<p>正常情况下 <code>which ffw2d</code> 指向 <code>.../exe/ffw2d16_gpu/ffw2d</code>，<code>which plt</code> 指向 <code>.../plt/plt</code>。</p>
+
+<h2>6.2 从源码编译</h2>
+<p>源码根目录为 <code>/data/envs/FFW2D/1.0.0GPU_base</code>。编译前同样建议先 <code>module load ffw2d/fp16-gpu</code>，以保证 GCC、MPI、HDF5 可用。为不污染共享源码目录，构建目录放在自己的 scratch 下：</p>
+<pre>module load ffw2d/fp16-gpu
+cmake -S /data/envs/FFW2D/1.0.0GPU_base \
+      -B /data/scratch/$USER/ffw2d_build \
+      -DUSE_GPU=ON \
+      -DKokkos_ROOT=/home/refl/kokkos-install-GPU
+cmake --build /data/scratch/$USER/ffw2d_build -j 8
+ls -lh /data/scratch/$USER/ffw2d_build/ffw2d</pre>
+<p>编译完成后，可执行文件为 <code>/data/scratch/$USER/ffw2d_build/ffw2d</code>。CMake 会使用 <code>Kokkos_ROOT/bin/nvcc_wrapper</code> 作为 C++ 编译器，并链接 Kokkos、MPI 与 HDF5。</p>
+
+<div class="note"><b>关于国内网络/依赖：</b>无需下载依赖。Kokkos 已安装在 <code>/home/refl/kokkos-install-GPU</code>；HDF5 与 MPI 由模块提供。若换了机器或 Kokkos 路径不同，修改 <code>-DKokkos_ROOT=...</code> 即可。</div>
+
+<h3>全新构建或切换精度时</h3>
+<p>如果修改了 <code>PrecisionTypes.hpp</code>，或想使用不同的编译选项，建议新建一个构建目录，避免旧缓存干扰：</p>
+<pre>cd /data/scratch/$USER
+cmake -S /data/envs/FFW2D/1.0.0GPU_base \
+      -B ffw2d_build_fp32 \
+      -DUSE_GPU=ON \
+      -DKokkos_ROOT=/home/refl/kokkos-install-GPU
+cmake --build ffw2d_build_fp32 -j 8</pre>
+<p>生成的 <code>/data/scratch/$USER/ffw2d_build_fp32/ffw2d</code> 可直接运行，不影响共享部署目录。</p>
+
+<h2>6.3 精度设置：FP16 / FP32 / FP64</h2>
+<p>精度由 <code>PrecisionTypes.hpp</code> 控制，默认是 FP16：</p>
+<pre>using Real     = Kokkos::Experimental::half_t;   // FP16，默认
+using Real_big = float;</pre>
+<p>文件中还保留了注释掉的可选定义：</p>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="18%">精度</th><th width="42%">定义</th><th>说明</th></tr>
+<tr><td>FP16（默认）</td><td><code>using Real = Kokkos::Experimental::half_t;</code></td><td>显存占用最小、速度最快；动态范围和精度有限。</td></tr>
+<tr><td>BF16</td><td><code>using Real = Kokkos::Experimental::bhalf_t;</code></td><td>动态范围接近 FP32，尾数精度较低。</td></tr>
+<tr><td>FP32</td><td><code>using Real = float;</code></td><td>常用平衡选择，精度与显存占用适中。</td></tr>
+<tr><td>FP64</td><td><code>using Real = double;</code></td><td>精度最高，显存与计算开销最大；同时建议 <code>Real_big = double</code>。</td></tr>
+</table>
+<p>切换方法：注释掉当前 <code>using Real ...</code>，取消目标行注释，然后重新编译。注意 <code>Real_big</code> 用于累加与湍流计算，做 FP64 时也应改为 <code>double</code>。</p>
+<div class="note"><b>优先使用现成模块：</b>如果 <code>module avail ffw2d</code> 已经提供 FP32/FP64/CPU 版本，直接 <code>module load</code> 即可，不必修改 <code>PrecisionTypes.hpp</code> 重新编译。只有需要 BF16 或自定义编译选项时，才需要修改源码。</div>
+
+<div class="warn"><b>注意：</b>模块名中的 <code>fp16-gpu</code> 只表示部署包的名字，程序真正使用的精度由编译时的 <code>PrecisionTypes.hpp</code> 决定。修改精度后必须重新编译，旧的可执行文件不会自动变化。</div>
+
+<h3>使用新编译的可执行文件</h3>
+<ul>
+<li>临时使用：在算例目录直接运行 <code>/data/scratch/$USER/ffw2d_build/ffw2d</code>。</li>
+<li>永久替换共享部署：将新二进制复制到 <code>exe/ffw2d16_gpu/</code> 并更新 <code>ffw2d16-gpu</code>（建议先备份，并通知组内成员）。</li>
+<li>也可以把新二进制放到自己的目录，加入 <code>PATH</code>，或使用 <code>ffw2d_run --command /path/to/ffw2d</code>。</li>
+</ul>
+
+<h2>6.4 编译常见问题</h2>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="30%">现象</th><th>处理</th></tr>
+<tr><td><code>Could not find Kokkos</code></td><td>检查 <code>-DKokkos_ROOT</code> 是否指向含 <code>bin/nvcc_wrapper</code>、<code>lib/cmake/Kokkos</code> 的安装目录。</td></tr>
+<tr><td><code>HDF5 not found</code></td><td>先 <code>module load ffw2d/fp16-gpu</code>，或手动加载 <code>hdf5/1.14.6-parallel</code>。</td></tr>
+<tr><td><code>MPI_CXX_COMPILER not found</code></td><td>加载 <code>mpi/openmpi/4.1.6</code>；确保 <code>mpicxx</code> 在 <code>PATH</code> 中。</td></tr>
+<tr><td>CUDA 架构不匹配</td><td>确认 Kokkos 安装时的 CUDA 架构与当前 GPU 一致；必要时联系环境维护者。</td></tr>
+<tr><td>改了精度但结果没变</td><td>确认编译的是新二进制（<code>ls -l</code> 时间戳），并清理旧构建目录或重新运行 <code>cmake</code>。</td></tr>
+</table>
+
+<!-- ==================== 7. FAQ ==================== -->
+<h1 style="page-break-before: always">7. 常见问题（FAQ）</h1>
+
+<h2>7.1 为什么只使用了一张 GPU？</h2>
+<p>直接运行 <code>ffw2d</code> 是单进程，默认只看到一张卡；连续模式又只有 1 个切片。要利用多卡：切片模式用 <code>mpirun -np N ffw2d</code>；或多个独立算例用 <code>ffw2d_run</code> 分别占卡。</p>
+
+<h2>7.2 <code>ffw2d_run</code> 会用 MPI 吗？</h2>
+<p>不会。它为每个参数值启动一个 <code>ffw2d</code> 进程。多卡是通过多个任务分别绑定不同 GPU 实现的。单个算例跨多卡请直接用 <code>mpirun</code>。</p>
+
+<h2>7.3 日志里的 <code>OMP_NUM_THREADS=64</code> 是怎么来的？</h2>
+<p>这是启动器自动设置的：CPU 核数除以并发任务数。例如 128 核、2 个并发任务 → 64。可用 <code>--omp-threads</code> 覆盖；若环境变量已有合法值，则沿用环境变量。对 GPU 版本，该值只影响主机端线程和 CPU/GPU 调度，不影响 GPU 上的计算本身；但设置过大仍会造成 CPU 超订，因此需要限制。</p>
+
+<h2>7.4 GPU 编号与 <code>nvidia-smi</code> 不一致</h2>
+<p>启动器设置了 <code>CUDA_DEVICE_ORDER=PCI_BUS_ID</code>，按 PCI 总线顺序编号；<code>nvidia-smi</code> 默认可能按其他顺序显示。以 <code>CUDA_VISIBLE_DEVICES</code> 和程序启动时看到的编号为准。需要固定物理卡时，显式设置 <code>CUDA_VISIBLE_DEVICES=2,3</code>。</p>
+
+<h2>7.5 统计结果是 NaN / 空</h2>
+<p>绘图与统计默认只取 <code>time &gt; 12 ns</code>。若 <code>nsteps × dt</code> 小于 12 ns，窗口为空，<code>std</code> 会得到 NaN。增大 <code>nsteps</code>，或修改脚本中的 12。切片模式还要注意每个切片的起始时间偏移。</p>
+
+<h2>7.6 切片 3 的目录里没有 <code>Edis.dat</code> / <code>time.dat</code></h2>
+<p>正常现象。只有切片 0 写共享的二维场、坐标与时间文件；其他切片只写自己的 IQ 文件。见 3.2 节。</p>
+
+<h2>7.7 改了 <code>PrecisionTypes.hpp</code> 但没有变化</h2>
+<p>需要重新编译，并确认运行的是新二进制。模块 <code>PATH</code> 中的 <code>ffw2d</code> 指向部署目录，不会自动更新。可先用 <code>which ffw2d</code> 和 <code>ls -l</code> 确认，或直接运行新构建目录下的可执行文件。</p>
+
+<h2>7.8 <code>ffw2d_run</code> 报 <code>python: not found</code></h2>
+<p>包装脚本使用 <code>python</code>。请先激活包含 Python 的环境（如 conda），或把 <code>exe/run/ffw2d_run</code> 中的 <code>python</code> 改为 <code>python3</code>。绘图脚本同理。</p>
+
+<h2>7.9 <code>bad interpreter: Text file busy</code> 或 <code>bash\r</code></h2>
+<p>前者通常是脚本正在被写入时执行，稍后重试；必要时用 <code>cp</code> + <code>mv</code> 替换 inode。后者是 Windows 换行符，执行 <code>sed -i 's/\r$//' 脚本</code> 或 <code>dos2unix</code>。</p>
+
+<h2>7.10 输入解析报错</h2>
+<p>常见原因：缺少必需键、列表长度不足、把列表写成了单个值、路径不存在。用 <code>test/ffw2d_input.dat</code> 作为模板，逐项核对 2.4 节检查清单。</p>
+
+<h2>7.11 HDF5 / MPI 相关运行错误</h2>
+<p>确认已 <code>module load ffw2d/fp16-gpu</code>（其中包含 <code>hdf5/1.14.6-parallel</code> 与 OpenMPI）。若在作业脚本中运行，确保模块在 <code>mpirun</code> 之前加载，且所有节点环境一致。</p>
+
+<h2>7.12 磁盘占用过大</h2>
+<p><code>Edis.dat</code>、<code>ne_2d.dat</code> 等二维文本文件随 <code>nx × ny</code> 增长，单个算例可达上百 MB。批量扫描时：只保留需要的算例目录；关闭不必要的场输出；扫描结束后把 <code>res-*.dat</code> 和图片留下，删除原始场文件。</p>
+
+<h2>7.13 module avail 看不到 FP32/FP64/CPU 版本</h2>
+<p>说明当前环境只部署了已列出的版本。可以联系环境维护者安装对应模块，或按第 6 章自行编译，然后用绝对路径运行新二进制，或通过 <code>ffw2d_run --command /path/to/ffw2d</code> 指定。</p>
+
+<!-- ==================== 8. 附录 ==================== -->
+<h1 style="page-break-before: always">8. 附录：命令速查与文件清单</h1>
+
+<h2>8.1 常用命令</h2>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="38%">目的</th><th>命令</th></tr>
+<tr><td>加载环境</td><td><code>module load ffw2d/fp16-gpu</code></td></tr>
+<tr><td>查看可执行文件</td><td><code>which ffw2d ffw2d_run plt</code></td></tr>
+<tr><td>编译</td><td>见 6.2 节；构建目录使用 <code>/data/scratch/$USER/ffw2d_build</code>（不要在源码目录编译）</td></tr>
+<tr><td>单算例</td><td><code>ffw2d</code> 或 <code>time ffw2d 2&gt;&amp;1 | tee run.log</code></td></tr>
+<tr><td>单算例多卡</td><td><code>mpirun -np 2 ffw2d</code></td></tr>
+<tr><td>参数扫描</td><td><code>ffw2d_run --gpus 0,1 --param turb_m_mode --values 16:2:18</code></td></tr>
+<tr><td>只查看扫描计划</td><td><code>ffw2d_run ... --dry-run</code></td></tr>
+<tr><td>查看扫描日志</td><td><code>tail -f ffw2d_run.log</code></td></tr>
+<tr><td>单算例绘图</td><td><code>plt</code>（连续/扫频）或 <code>plt 0</code>（切片）</td></tr>
+<tr><td>全部切片绘图</td><td><code>pltslice</code></td></tr>
+<tr><td>查看 GPU</td><td><code>nvidia-smi</code></td></tr>
+<tr><td>查看服务器资源</td><td>浏览器打开 <a href="http://refl.heihh.top:8088">http://refl.heihh.top:8088</a></td></tr>
+</table>
+
+<h2>8.2 一次典型扫描的完整流程</h2>
+<pre>module load ffw2d/fp16-gpu
+mkdir -p /data/scratch/$USER/ffw2d_m_scan &amp;&amp; cd /data/scratch/$USER/ffw2d_m_scan
+cp /data/envs/FFW2D/1.0.0GPU_base/test/ffw2d_input.dat .
+cp /data/envs/FFW2D/1.0.0GPU_base/test/g107137.010200 .
+cp /data/envs/FFW2D/1.0.0GPU_base/test/ne_107137_10s.txt .
+
+# 建议先小步数试跑，确认无误后再改回正式 nsteps
+# 扫描 m = 12, 18, 24, ..., 252（示意）
+ffw2d_run --gpus 0,1 --param turb_m_mode --values 12:6:252
+
+# 查看日志与结果
+tail -n 40 ffw2d_run.log
+cd /data/scratch/$USER/ffw2d_m_scan/turb_m_mode-12
+plt 0
+cd /data/scratch/$USER/ffw2d_m_scan</pre>
+
+<h2>8.3 重要路径</h2>
+<table border="1" cellspacing="0" cellpadding="4" width="100%">
+<tr><th width="38%">内容</th><th>路径</th></tr>
+<tr><td>运行/扫描工作目录</td><td><code>/data/scratch/$USER/</code></td></tr>
+<tr><td>源码根目录</td><td><code>/data/envs/FFW2D/1.0.0GPU_base</code></td></tr>
+<tr><td>输入模板与测试文件</td><td><code>/data/envs/FFW2D/1.0.0GPU_base/test</code></td></tr>
+<tr><td>编译输出</td><td><code>/data/scratch/$USER/ffw2d_build/ffw2d</code></td></tr>
+<tr><td>部署的可执行文件</td><td><code>/data/envs/FFW2D/1.0.0GPU_base/exe/ffw2d16_gpu/ffw2d</code></td></tr>
+<tr><td>扫描工具与帮助</td><td><code>/data/envs/FFW2D/1.0.0GPU_base/exe/run</code></td></tr>
+<tr><td>绘图脚本</td><td><code>/data/envs/FFW2D/1.0.0GPU_base/plt</code></td></tr>
+<tr><td>Kokkos 安装</td><td><code>/home/refl/kokkos-install-GPU</code></td></tr>
+<tr><td>服务器资源 Web 界面</td><td><a href="http://refl.heihh.top:8088">http://refl.heihh.top:8088</a></td></tr>
+</table>
+
+<h2>8.4 一句话记住</h2>
+<ul>
+<li><b>所有程序在 <code>/data/scratch/$USER/</code> 下执行</b>；不要在主目录或源码目录直接运行。</li>
+<li><b>一个进程一张卡</b>；多卡用 <code>mpirun</code> 或多任务扫描。</li>
+<li><b>输入三件套</b>：表单、gfile、密度剖面；表单用 <code>test/</code> 模板。</li>
+<li><b>切片模式看结果用 <code>plt 0</code></b>；全部切片用 <code>pltslice</code>。</li>
+<li><b>统计要够长</b>：仿真时间覆盖 12 ns 之后再算 sigma。</li>
+</ul>
+
+<p class="small" style="margin-top: 26px">FFW2D 1.0.0 用户手册 · 开发者：周振 · 2026-12-10 · 如有问题请联系环境维护者或开发者（2290227486@qq.com）。</p>
+
+</body>
+</html>

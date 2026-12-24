@@ -1,87 +1,211 @@
 # ************************************************************************
 # ************************************************************************
-#  2D FDTD Full-Wave Simulation (FFW2D) Input Parameter Configuration Form
+#  2D Fast Full-Wave Simulation (FFW2D) Input Parameter Configuration Form
 #  by zhen zhou 2290227486@qq.com
 # ************************************************************************
 # ************************************************************************
 
 
-#------------------------ 0. Polarisation Mode Selection -----------------
-mode = X # O or X
-#-------------------------------------------------------------------------
-
-
-
-#------------------------ 1. Equilibrium & Profile Data Paths ------------
-gfile_path = g107137.010200 # Path to EFIT G-File
-density_prof_path = ne_107137_10s.txt # Path to 1D rhop electron density profile, unit: 10^19 m^-3
-R0 = -1 # Read from gfile if set to -1 (unit: m). Bt can be specified by setting R0 and Bt0
-Bt0 = -1 # Bt at R0. Read from gfile if set to -1 (unit: T)
-a = -1  # Minor radius. Read from gfile if set to -1 (unit: m)
-#-------------------------------------------------------------------------
-
-
-
-#------------------------ 2. Numerical Grid & Time Iteration ------------
-nsteps = 9000 # Total number of FDTD iteration steps
-R_min = 2.1 # Minimum R bound of the spatial simulation grid (m)
-R_max = 2.5 # Maximum R bound of the spatial simulation grid (m)
-Z_min = -0.3 # Minimum Z bound of the spatial simulation grid (m)
-Z_max = 0.3 # Maximum Z bound of the spatial simulation grid (m)
-xy_div = 15 # Grid resolution, dx = wavelength / xy_div
-dtfactor = -1 # Auto setting if set to -1, dt = dx / (2 * c) / dtfactor;
-# Higher time resolution with larger value (1, 2, 3...)
-#-------------------------------------------------------------------------
-
-
-#------------------------ 3. Microwave Source Parameters -----------------
-freq_hz = 60e9  # Launched microwave frequency (Hz, e.g., 60 GHz)
-#-------------------------------------------------------------------------
-
-
-
-#------------------------ 4. Collision & Dissipation Control -------------
-vc_mode = 0 # Collision frequency mode: 0 = constant, 1 = calculated from temperature profile
-vc_constant = 5.0e8 # Constant collision frequency when vc_mode = 0 (s^-1)
-temperature_prof_path = te_prof.dat # Path to 1D electron temperature profile (optional)
-# if vc_mode = 1
-#-------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
+#  0. Wave Polarization Mode
+# -----------------------------------------------------------------------------
+mode = X
+  #Wave polarization: "O" = ordinary mode, "X" = extraordinary mode.
+# -----------------------------------------------------------------------------
 
 
 
 
-#------------------------ 5. Local Analytical Turbulence Parameters -------
-turb_num = 0 # Number of turbulent perturbation components
-turb_fre = [60e7] # Mode frequency
-turb_m_mode = [6] # Poloidal mode number, m = k_theta * radius
-turb_rho_c = [0.9] # Central position of turbulence (normalized flux radius rho)
-turb_delta_r = [0.1] # Radial envelope width of turbulence (normalized flux radius delta_rho)
-turb_delta_ne = [0.05] # Turbulent perturbation amplitude delta_ne / ne_0 (e.g., 0.05 = 5%)
-
-turb_rand = 0 # Turn on background turbulence if set to 1
-turb_rand_delta_ne = 0.005 # Amplitude of random background turbulence perturbation
-#-------------------------------------------------------------------------
-
-
-
-#------------------------ 6. Launching Antenna Parameters ----------------
-antenna_launch_R = 2.4 # Central R position of the launching antenna (m)
-antenna_launch_Z = 0 # Central Z position of the launching antenna (m)
-antenna_launch_angle = 0 # Launch angle (degrees, 0 is horizontally left, positive is upwards, negative is downwards)
-#-------------------------------------------------------------------------
-
-
-#------------------------ 7. Receiving Antenna Parameters ----------------
-rx_num = 1 # Number of receiving antennas
-antenna_rx_R = [2.4,2.4] # Central R position of receiving antennas (m, multiple antennas separated by commas)
-antenna_rx_Z = [-0.05,0.05] # Z position of the receiving antennas (m)
-antenna_rx_angle = [0,0] # Angles of the multiple receiving antenna array
-#-------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
+#  1. Equilibrium and Density/Temperature Profiles
+# -----------------------------------------------------------------------------
+gfile_path = g107137.010200
+  #Path to the EFIT G-file (equilibrium geometry, Bt, flux surfaces).
+density_prof_path = ne_107137_10s.txt
+  #Path to the 1D electron density profile n_e(rho), in units of 1e19 m^-3,
+  #as a function of normalized flux radius rho. Used by turb_mode 0 and 1.
+temperature_prof_path = te_prof.dat
+  #   Path to the 1D electron temperature profile (reserved; not used in this version).
+R0 = -1
+  #   Major radius of the magnetic axis (m). If > 0, overrides the G-file value.
+Bt0 = -1
+  #   Toroidal magnetic field at R0 (T). If > 0, overrides the G-file value.
+a = -1
+  #   Plasma minor radius (m). If > 0, overrides the G-file value.
+# -----------------------------------------------------------------------------
 
 
 
 
-#------------------------ 8. Auxiliary Parameters -------------------------
-output_interval = 1000 # Number of steps between each 2D wavefield snapshot output
-pml_cells = 24 # Number of grid cell layers for Perfectly Matched Layer (PML) boundary
-#-------------------------------------------------------------------------
+
+# -----------------------------------------------------------------------------
+#  2. Numerical Grid and Time Stepping
+# -----------------------------------------------------------------------------
+nsteps = 10000
+  #   Total number of FDTD time steps. Ignored when sweep = 1 (set from T_sweep).
+R_min = 2.0
+  #   Lower R bound of the simulation box (m).
+R_max = 2.8
+  #   Upper R bound of the simulation box (m).
+Z_min = -0.4
+  #   Lower Z bound of the simulation box (m).
+Z_max = 0.1
+  #   Upper Z bound of the simulation box (m).
+xy_div = 20
+  #   Spatial resolution: grid cells per vacuum wavelength, dx = dy = lambda / xy_div.
+dtfactor = 1
+  #   Time step factor: dt = dx / (2 c) / dtfactor.
+  #   -1 = automatic (2 for O-mode, 3 for X-mode); 1, 2, 3... = explicit.
+R_metal = 1.35
+  #   Radial position of the metal wall / limiter (m). If R_metal > R_min, three
+  #   grid cells at this radius are treated as metal and the density is zeroed.
+# -----------------------------------------------------------------------------
+
+
+
+
+
+# -----------------------------------------------------------------------------
+#  3. Microwave Source
+# -----------------------------------------------------------------------------
+freq_hz = 84.8e9
+  #Fixed source frequency (Hz). Used when sweep = 0.
+sweep = 0
+  #Frequency mode: 0 = fixed frequency (freq_hz);
+  #                1 = linear chirp from f_start to f_end over T_sweep.
+VacuumCalibration = 0
+  #Vacuum calibration: 1 = remove the plasma (zero density) during a sweep run,
+  #e.g. to calibrate the antenna response in vacuum. Only used when sweep = 1.
+f_start = 45e9
+  #Chirp start frequency (Hz). Used only when sweep = 1.
+f_end = 55e9
+  #Chirp end frequency (Hz). Used only when sweep = 1.
+T_sweep = 50e-9
+  #Chirp duration (s). Used only when sweep = 1; also sets nsteps.
+# -----------------------------------------------------------------------------
+
+
+
+
+
+# -----------------------------------------------------------------------------
+#  4. Collision Frequency
+# -----------------------------------------------------------------------------
+vc_mode = 0
+  #Collision frequency mode: 0 = use the constant value vc_constant below;
+  #any other value (e.g. 1) = use the built-in 5e6 s^-1.
+vc_constant = 0
+  #Constant electron collision frequency (s^-1), used when vc_mode = 0.
+# -----------------------------------------------------------------------------
+
+
+
+
+# -----------------------------------------------------------------------------
+#  5. Turbulence
+# -----------------------------------------------------------------------------
+turb_mode = 1
+  #Turbulence mode:
+  #  0 = continuous mode: one continuous time-marching run with no independent
+  #      slices (optional field snapshots via output_interval);
+  #  1 = slice mode: independent time slices, analytical turbulence defined by
+  #      the turb_* lists below;
+  #  2 = slice mode: independent time slices, each slice uses a 2D density
+  #      supplied by the user through slice_file_ne2d / slice_file_R /
+  #      slice_file_Z (slice i is read from <slice_file_ne2d>_<i>).
+turb_slice = 10
+  #Number of slices per period for the slice modes (1 and 2). Total independent
+  #slices = turb_slice * turb_period (turb_mode 2 forces turb_period = 1;
+  #turb_mode 0 uses a single slice).
+turb_period = 1
+  #Number of periods (temporal cycles) for the slice modes. Only used by
+  #turb_mode 1.
+turb_num = 1
+  #Number of analytical turbulence components. 0 disables turbulence for mode 1.
+turb_fre = [50e6]
+  #Frequency of each component (Hz). One entry per component.
+turb_m_mode = [126]
+  #Poloidal mode number m of each component (m = k_theta * radius).
+turb_rho_c = [0.66]
+  #Radial center of each component, normalized flux radius rho.
+turb_delta_r = [0.02]
+  #Gaussian radial envelope width of each component, in delta_rho.
+turb_delta_ne = [0.005]
+  #Relative density amplitude of each component, delta_ne / n_e0 (0.05 = 5%).
+turb_rand = 0
+  #Random background turbulence: 1 = add 20 random components on top of the
+  #components defined above.
+turb_rand_delta_ne = 0.005
+  #Relative density amplitude of the random background components.
+turb_rand_m_range = [1,300]
+  #[min, max] random poloidal mode number m of the background components.
+turb_rand_kr_range = [-200,200]
+  #[min, max] random radial wavenumber k_r of the background components.
+slice_file_R = Rp.txt
+  #turb_mode 2 only: 1D file with the R coordinates of the slice grid.
+slice_file_Z = Zp.txt
+  #turb_mode 2 only: 1D file with the Z coordinates of the slice grid.
+slice_file_ne2d = nep
+  #turb_mode 2 only: file prefix for the 2D density slices; slice i is read
+  #from <slice_file_ne2d>_<i>.
+slice_file_dt = 3.7037e-06
+  #turb_mode 2 only: time spacing between consecutive slices (ms, internally
+  #divided by 1000 to seconds).
+# -----------------------------------------------------------------------------
+
+
+
+
+
+# -----------------------------------------------------------------------------
+#  6. Launching Antenna
+# -----------------------------------------------------------------------------
+antenna_launch_R = 2.615
+  #R position of the launcher center (m).
+antenna_launch_Z = -0.2
+  #Z position of the launcher center (m).
+antenna_launch_angle = 25
+  #Launcher tilt angle (deg): 0 = horizontal pointing left, positive = upward,
+  #negative = downward.
+antenna_horn_length = 0.1
+  #Launcher horn throat-to-mouth length (m). If <= 0, the default horn size
+  #(120 cells, ~2.1 cm) is used.
+antenna_horn_angle = 6.0
+  #Launcher horn half-flare angle (deg).
+# -----------------------------------------------------------------------------
+
+
+
+
+
+# -----------------------------------------------------------------------------
+#  7. Receiving Antennas
+# -----------------------------------------------------------------------------
+rx_num = 4
+  #Number of receiving antennas. Only the first rx_num entries of the
+  #antenna_rx_* lists below are used.
+antenna_rx_horn_length = 0.1
+  #Receiver horn throat-to-mouth length (m). If <= 0, the default size is used.
+antenna_rx_horn_angle = 6.0
+  #Receiver horn half-flare angle (deg).
+antenna_rx_R = [2.65,2.62,2.62,2.62,2.62,2.62]
+  #R positions of the receiver centers (m), one entry per antenna.
+antenna_rx_Z = [-0.05,-0.23,-0.3,-0.35,-0.45,-0.45]
+  #Z positions of the receiver centers (m), one entry per antenna.
+antenna_rx_angle = [0,23,30,33,35]
+  #Tilt angles of the receivers (deg), one entry per antenna.
+# -----------------------------------------------------------------------------
+
+
+
+
+
+# -----------------------------------------------------------------------------
+#  8. Output and Absorbing Boundary
+# -----------------------------------------------------------------------------
+output_interval = 0
+  #Save a 2D wavefield snapshot every N steps. 0 = disabled.
+  #Snapshots are only produced in continuous mode (turb_mode = 0).
+pml_cells = 24
+  #Thickness of the PML (Perfectly Matched Layer) absorbing boundary, in cells.
+# -----------------------------------------------------------------------------
