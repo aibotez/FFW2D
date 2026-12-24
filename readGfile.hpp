@@ -64,18 +64,26 @@ static inline std::string trim_string(const std::string& str) {
     return str.substr(first, (last - first + 1));
 }
 
-// 1D 通用线性插值
+// 1D 通用线性插值（支持 X 升序或降序排列）
 static inline double local_interp1d(double x_val, const std::vector<double>& x_prof, const std::vector<double>& y_prof) {
     if (x_prof.empty()) return 0.0;
-    if (x_val <= x_prof.front()) return y_prof.front();
-    if (x_val >= x_prof.back()) return y_prof.back();
+    const size_t n = std::min(x_prof.size(), y_prof.size());
+    if (n == 0) return 0.0;
+    const bool desc = n > 1 && x_prof.front() > x_prof.back();
+    auto X = [&](size_t i) { return desc ? x_prof[n - 1 - i] : x_prof[i]; };
+    auto Y = [&](size_t i) { return desc ? y_prof[n - 1 - i] : y_prof[i]; };
 
-    auto it = std::lower_bound(x_prof.begin(), x_prof.end(), x_val);
-    int low = std::distance(x_prof.begin(), it) - 1;
-    if (low < 0) low = 0;
+    if (x_val <= X(0)) return Y(0);
+    if (x_val >= X(n - 1)) return Y(n - 1);
 
-    double t = (x_val - x_prof[low]) / (x_prof[low + 1] - x_prof[low]);
-    return y_prof[low] + t * (y_prof[low + 1] - y_prof[low]);
+    size_t lo = 0, hi = n - 1;
+    while (hi - lo > 1) {
+        size_t mid = (lo + hi) / 2;
+        if (X(mid) <= x_val) lo = mid;
+        else hi = mid;
+    }
+    double t = (x_val - X(lo)) / (X(lo + 1) - X(lo));
+    return Y(lo) + t * (Y(lo + 1) - Y(lo));
 }
 
 // ============================================================================

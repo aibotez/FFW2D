@@ -27,18 +27,26 @@ struct Profile1D {
     size_t size() const { return x.size(); }
     bool empty() const { return x.empty(); }
 
-    // 通用一维线性插值接口
+    // 通用一维线性插值接口（支持 X 升序或降序排列）
     double interp(double x_val) const {
         if (x.empty()) return 0.0;
-        if (x_val <= x.front()) return y.front();
-        if (x_val >= x.back()) return y.back();
+        const size_t n = std::min(x.size(), y.size());
+        if (n == 0) return 0.0;
+        const bool desc = n > 1 && x.front() > x.back();
+        auto X = [&](size_t i) { return desc ? x[n - 1 - i] : x[i]; };
+        auto Y = [&](size_t i) { return desc ? y[n - 1 - i] : y[i]; };
 
-        auto it = std::lower_bound(x.begin(), x.end(), x_val);
-        int idx = std::distance(x.begin(), it) - 1;
-        if (idx < 0) idx = 0;
+        if (x_val <= X(0)) return Y(0);
+        if (x_val >= X(n - 1)) return Y(n - 1);
 
-        double t = (x_val - x[idx]) / (x[idx + 1] - x[idx]);
-        return y[idx] + t * (y[idx + 1] - y[idx]);
+        size_t lo = 0, hi = n - 1;
+        while (hi - lo > 1) {
+            size_t mid = (lo + hi) / 2;
+            if (X(mid) <= x_val) lo = mid;
+            else hi = mid;
+        }
+        double t = (x_val - X(lo)) / (X(lo + 1) - X(lo));
+        return Y(lo) + t * (Y(lo + 1) - Y(lo));
     }
 };
 
