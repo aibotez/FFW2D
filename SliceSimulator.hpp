@@ -165,7 +165,7 @@ public:
 
   
         Kokkos::View<Real**> rho_2d("rho_2d", nx, ny);
-        Kokkos::View<Real**> theta_local("theta_local", nx, ny);
+        Kokkos::View<Real_big**> theta_local("theta_local", nx, ny);
         auto rho_h = Kokkos::create_mirror_view(rho_2d);
         auto theta_local_h = Kokkos::create_mirror_view(theta_local);
 
@@ -490,9 +490,9 @@ public:
                         Real_big turb_delta_ri = static_cast<Real_big>(turb_delta_r(ntu)) * static_cast<Real_big>(turb_delta_r(ntu));
                         if (ntu < turb_num) envelope = Kokkos::exp(-(r_diff * r_diff) / (turb_delta_ri));
                         if (envelope > 1e-4) {
-                            Real theta_sheared = theta_local(i, j) - shear_beta * (r_diff * r_diff);
+                            Real_big theta_sheared = theta_local(i, j) - shear_beta * (r_diff * r_diff);
 
-                            Real_big angle = turb_kr(ntu) * r_diff + turb_m_mode(ntu) * theta_sheared - 2.0 * pi * turb_fre(ntu) * t_slice + turb_phase(ntu);
+                            Real_big angle = turb_kr(ntu) * r_diff + static_cast<Real_big>(turb_m_mode(ntu)) * theta_sheared - 2.0 * pi * turb_fre(ntu) * t_slice + turb_phase(ntu);
                             total_fluctuation += static_cast<Real_big>(turb_delta_ne(ntu)) * envelope * Kokkos::cos(angle);
                         }
                     }
@@ -588,9 +588,9 @@ public:
 
                                 double omega_theta =  turb_m_mode(ntu)*vtheta/rc;   //vtheta = 2*np.pi*f*rc/m
 
-								Real theta_sheared = theta_local(i, j) - shear_beta * (r_diff * r_diff);
+								Real_big theta_sheared = theta_local(i, j) - shear_beta * (r_diff * r_diff);
                                 //double angle =  turb_kr(ntu) *r_diff+turb_m_mode(ntu) * theta_sheared - omega_theta * t + turb_phase(ntu);
-								Real_big angle = turb_kr(ntu) *r_diff + turb_m_mode(ntu) * theta_sheared - 2.0 * pi * turb_fre(ntu) * t + turb_phase(ntu);
+								Real_big angle = turb_kr(ntu) *r_diff + static_cast<Real_big>(turb_m_mode(ntu)) * theta_sheared - 2.0 * pi * turb_fre(ntu) * t + turb_phase(ntu);
 								total_fluctuation += static_cast<Real_big>(turb_delta_ne(ntu)) * envelope * Kokkos::cos(angle);
 							}
 						}

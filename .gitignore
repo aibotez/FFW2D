@@ -1,8 +1,9 @@
 build/
+test2/
+.obsidian/
 __pycache__/
 *.o
 *.bak
 *.pyc
 exe/ffw2d16_gpu/ffw2d
 exe/ffw2d16_gpu/ffw2d16-gpu
-.obsidan

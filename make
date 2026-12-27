@@ -8,3 +8,4 @@ cmake .. -DUSE_GPU=ON -DUSE_MPI=ON -DKokkos_ROOT=$Kokkos_ROOT  && make
 
 
 
+# cp /data/envs/FFW2D/1.0.0GPU_base/build/ffw2d /data/envs/FFW2D/1.0.0GPU_base/exe/ffw2d16_gpu/
