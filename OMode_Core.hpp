@@ -17,32 +17,32 @@ void Run_O_Mode_Iteration(const FDTDConfig& cfg,
                         const Kokkos::View<int**> receive_idx,
                         const Kokkos::View<int*> src_i_rece,
                         const Kokkos::View<Real**> receive_ez_record, // [num_ants, nsteps]
-						const Kokkos::View<Real**> ez,
+						const Kokkos::View<Real_big**> ez,
 						const Kokkos::View<Real_big**> omega_pe,
 						  
 						  
 						int current_step, 
                         Real signal, 
 						Real coeff_EH,
-						const Kokkos::View<Real**> dz,
+						const Kokkos::View<Real_big**> dz,
 						const Kokkos::View<Real**> hx,
 						const Kokkos::View<Real**> hy,
 						const Kokkos::View<Real_big**> sx,
 						const Kokkos::View<Real_big**> sx1,
 						const Kokkos::View<Real_big**> sx2,
-						const Kokkos::View<Real**> ihx,
-						const Kokkos::View<Real**> ihy,
+						const Kokkos::View<Real_big**> split_x,
+						const Kokkos::View<Real_big**> split_y,
 						const Kokkos::View<Real*> mode_profile,
-						const Kokkos::View<Real*> gi2,
-						const Kokkos::View<Real*> gi3,
-						const Kokkos::View<Real*> gj2,
-						const Kokkos::View<Real*> gj3,
-						const Kokkos::View<Real*> fi1,
-						const Kokkos::View<Real*> fi2,
-						const Kokkos::View<Real*> fi3,
-						const Kokkos::View<Real*> fj1,
-						const Kokkos::View<Real*> fj2,
-						const Kokkos::View<Real*> fj3
+						const Kokkos::View<Real_big*> gi2,
+						const Kokkos::View<Real_big*> gi3,
+						const Kokkos::View<Real_big*> gj2,
+						const Kokkos::View<Real_big*> gj3,
+						const Kokkos::View<Real_big*> fi1,
+						const Kokkos::View<Real_big*> fi2,
+						const Kokkos::View<Real_big*> fi3,
+						const Kokkos::View<Real_big*> fj1,
+						const Kokkos::View<Real_big*> fj2,
+						const Kokkos::View<Real_big*> fj3
 
 						  
 						  
@@ -54,8 +54,11 @@ void Run_O_Mode_Iteration(const FDTDConfig& cfg,
     Real_big dx = cfg.dx; 
     Real_big dy = cfg.dy;
     Real_big vc = cfg.vc;
-    int n = current_step;
-    Real_big exp_vc = Kokkos::exp(-vc * dt);
+    int n = current_step; const int layer=cfg.npml;
+    const double u = cfg.vc * cfg.dt;
+    const Real_big exp_vc = static_cast<Real_big>(std::exp(-u));
+    // Stable (1-exp(-u))/u, including the collisionless limit.
+    const Real_big drive_ratio = static_cast<Real_big>(u == 0.0 ? 1.0 : -std::expm1(-u) / u);
 
 
 
@@ -63,9 +66,15 @@ void Run_O_Mode_Iteration(const FDTDConfig& cfg,
     Kokkos::parallel_for("O_Mode_Update_Dz", 
         Kokkos::MDRangePolicy<Kokkos::Rank<2>>({1, 1}, {nx-1, ny-1}),
         KOKKOS_LAMBDA(const int ii, const int jj) {
-            Real grid_ratio = dx / dy;
-            dz(ii, jj) = gi3(ii) * gj3(jj) * dz(ii, jj) + 
-                         coeff_EH * gi2(ii) * gj2(jj) * (hy(ii, jj) - hy(ii - 1, jj) - grid_ratio * (hx(ii, jj) - hx(ii, jj - 1)));
+            const Real_big dhy=Real_big(hy(ii,jj))-Real_big(hy(ii-1,jj));
+            const Real_big dhx=Real_big(hx(ii,jj))-Real_big(hx(ii,jj-1));
+            if(ii<layer || jj<layer || ii>=nx-layer || jj>=ny-layer){
+                split_x(ii,jj)=Real_big(gi3(ii))*split_x(ii,jj)+Real_big(gi2(ii))*Real_big(coeff_EH)*dhy;
+                split_y(ii,jj)=Real_big(gj3(jj))*split_y(ii,jj)-Real_big(gj2(jj))*Real_big(coeff_EH)*(dx/dy)*dhx;
+                dz(ii,jj)=split_x(ii,jj)+split_y(ii,jj);
+            }else{
+                dz(ii,jj)=Real_big(dz(ii,jj))+Real_big(coeff_EH)*(dhy-(dx/dy)*dhx);
+            }
         }
     );
 	
@@ -73,16 +82,12 @@ void Run_O_Mode_Iteration(const FDTDConfig& cfg,
 	
 
 	
-	int start_j = ant_cfg.local_src_y_down + 2; 
-    int end_j   = ant_cfg.local_src_y_up - 2; 
-    Kokkos::parallel_for("Inject_Perfect_Source", Kokkos::RangePolicy<int>(start_j, end_j + 1), 
+	const int start_j = ant_cfg.local_src_y_down;
+    const int end_j = ant_cfg.local_src_y_up;
+    Kokkos::parallel_for("Inject_O_Source", Kokkos::RangePolicy<int>(start_j+1, end_j),
         KOKKOS_LAMBDA(const int j) {
-            //int total_cells = abs(end_j - start_j);
-            //int local_j = abs(j - start_j);
-            //double mode_profile = Kokkos::sin(3.141592653589793 * static_cast<double>(local_j) / static_cast<double>(total_cells));
-            dz(ant_cfg.src_i_inj, j) += signal * mode_profile(j - start_j);
-        }
-    );
+            dz(ant_cfg.src_i_inj,j) = Real_big(dz(ant_cfg.src_i_inj,j)) + signal * mode_profile(j-start_j);
+        });
     Kokkos::parallel_for("O_Mode_Apply_Antenna_PEC", 
         Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {nx, ny}),
         KOKKOS_LAMBDA(const int i, const int j) {
@@ -117,7 +122,7 @@ void Run_O_Mode_Iteration(const FDTDConfig& cfg,
                     sx(ii, jj) = (1.0 + exp_vc) * sx1(ii, jj) - exp_vc * sx2(ii, jj) + omega_pe(ii, jj) * dt * dt * ez(ii, jj);
                 }
                 else{
-                    sx(ii, jj) = (1.0 + exp_vc) * sx1(ii, jj) - exp_vc * sx2(ii, jj) + (omega_pe(ii, jj) * dt / vc) * (1.0 - exp_vc) * ez(ii, jj);
+                    sx(ii, jj) = (1.0 + exp_vc) * sx1(ii, jj) - exp_vc * sx2(ii, jj) + (omega_pe(ii, jj) * dt * dt * drive_ratio) * ez(ii, jj);
                 }
 				
 				sx2(ii, jj) = sx1(ii, jj);
@@ -159,21 +164,12 @@ void Run_O_Mode_Iteration(const FDTDConfig& cfg,
 
 
     Kokkos::parallel_for("O_Mode_Update_H_Fields", 
-        Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {nx - 2, ny - 2}),
+        Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {nx - 1, ny - 1}),
         KOKKOS_LAMBDA(const int ii, const int jj) {
-            Real grid_ratio = dx / dy;
-
-
-            Real curl_e_x = ez(ii, jj) - ez(ii, jj + 1);
-            ihx(ii, jj) += curl_e_x;
-            hx(ii, jj) = fj3(jj) * grid_ratio * hx(ii, jj) + 
-                         fj2(jj) *  coeff_EH *(curl_e_x + fi1(ii) * ihx(ii, jj));
-
-
-            Real curl_e_y = ez(ii, jj) - ez(ii + 1, jj);
-            ihy(ii, jj) += curl_e_y;
-            hy(ii, jj) = fi3(ii) * hy(ii, jj) - 
-                         fi2(ii) * coeff_EH *(curl_e_y + fj1(jj) * ihy(ii, jj));
+            const Real_big dey=Real_big(ez(ii,jj))-Real_big(ez(ii,jj+1));
+            const Real_big dex=Real_big(ez(ii+1,jj))-Real_big(ez(ii,jj));
+            hx(ii,jj)=Real(Real_big(fj3(jj))*Real_big(hx(ii,jj))+Real_big(fj2(jj))*Real_big(coeff_EH)*(dx/dy)*dey);
+            hy(ii,jj)=Real(Real_big(fi3(ii))*Real_big(hy(ii,jj))+Real_big(fi2(ii))*Real_big(coeff_EH)*dex);
         }
     );
 
@@ -182,10 +178,10 @@ void Run_O_Mode_Iteration(const FDTDConfig& cfg,
     Kokkos::parallel_for("O_Mode_Apply_Antenna_PEC", 
         Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {nx, ny}),
         KOKKOS_LAMBDA(const int i, const int j) {
-            if ((is_metal(i, j) == 0) & (is_metal(i, j+1) == 1)) {
+            if (j + 1 < ny && (is_metal(i, j) == 0) && (is_metal(i, j+1) == 1)) {
                 hy(i, j)  = 0.0;
             }
-            if ((is_metal(i, j) == 0) & (is_metal(i, j-1) == 1)) {
+            if (j > 0 && (is_metal(i, j) == 0) && (is_metal(i, j-1) == 1)) {
                 hy(i, j)  = 0.0;
             }
         }

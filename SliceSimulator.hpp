@@ -6,6 +6,8 @@
 #include <vector>
 #include <string>
 #include <random>
+#include <stdexcept>
+#include <algorithm>
 #include <Kokkos_Core.hpp>
 #include <Kokkos_Timer.hpp>
 
@@ -100,8 +102,8 @@ public:
 
         // std::vector<double> src_R, src_Z;
 
-        for (int i = 0; i < nx; ++i) cpu_R[i] = Rmin + (i / static_cast<double>(nx - 1)) * (Rmax - Rmin);
-        for (int j = 0; j < ny; ++j) cpu_Z[j] = Zmin + (j / static_cast<double>(ny - 1)) * (Zmax - Zmin);
+        for (int i = 0; i < nx; ++i) cpu_R[i] = Rmin + i * dx;
+        for (int j = 0; j < ny; ++j) cpu_Z[j] = Zmin + j * dy;
 
         GFileData gdata;
         read_gfile(params_.gfile_path, gdata);
@@ -406,13 +408,27 @@ public:
 
         
 
-        int start_j = ant_cfg.local_src_y_down, end_j = ant_cfg.local_src_y_up;
-        //std::cout<<f<<'\t'<<nx<<'\t'<<ny<<'\t'<<start_j<<'\t'<<end_j<<endl;
-        Kokkos::View<Real*> mode_profile("mode_profile", end_j + 1 - start_j);
+        // Locate the inner wall faces on the actual injection plane using the
+        // horizontal feed centre, independently of the receive normalisation.
+        const int si = ant_cfg.src_i_inj;
+        if (si < npml || si >= nx-npml || si<1 || si>=nx-2)
+            throw std::runtime_error("Source plane outside the active mesh");
+        const int mid = static_cast<int>(std::lround(ant_cfg.center_y - ant_cfg.local_wg_back * ant_cfg.sin_t));
+        if (mid<=npml || mid>=ny-npml-1 || is_metal_h(si,mid))
+            throw std::runtime_error("Invalid source centre or blocked feed");
+        int lower=mid, upper=mid;
+        while (lower>npml && !is_metal_h(si,lower)) --lower;
+        while (upper<ny-1-npml && !is_metal_h(si,upper)) ++upper;
+        if (lower<=npml || upper>=ny-1-npml || upper-lower<3 || upper-lower>ant_cfg.wg_width+3)
+            throw std::runtime_error("Invalid launch aperture at the injection plane");
+        // These indices are on the two metal nodes. O drives the interior nodes.
+        ant_cfg.update_geometry(upper,lower);
+        const int span=upper-lower;
+        cout<<"[feed] i="<<si<<" lower="<<lower<<" upper="<<upper<<" mode="<<params_.mode<<endl;
+        Kokkos::View<Real*> mode_profile("mode_profile", span+1);
         auto mode_profile_h = Kokkos::create_mirror_view(mode_profile);
-        for (int j = 0; j < end_j + 1 - start_j; j++) {
-            mode_profile_h(j) = sin(3.141592653589793 * j / abs(end_j - start_j));
-        }
+        for(int t=0;t<=span;++t)
+            mode_profile_h(t) = static_cast<Real>(std::sin(pi * t / span));
         Kokkos::deep_copy(mode_profile, mode_profile_h);
 
         Kokkos::deep_copy(receive_idx, receive_idx_h);
@@ -426,16 +442,18 @@ public:
         Kokkos::deep_copy(ne_base_2d, ne_2d_h);
 
 
-        Kokkos::View<Real**> ex("ex", nx, ny), ey("ey", nx, ny);
+        Kokkos::View<Real**> ex("ex", nx, ny);
+        Kokkos::View<Real_big**> ey("ey", nx, ny);
         Kokkos::View<Real**> jx("jx", nx, ny), jy("jy", nx, ny);
         Kokkos::View<Real**> jx_next("jx_next", nx, ny), jy_next("jy_next", nx, ny);
-        Kokkos::View<Real**> hz("hz", nx, ny), dz("dz", nx, ny);
+        Kokkos::View<Real_big**> dz("dz", nx, ny);
+        Kokkos::View<Real**> hz("hz", nx, ny);
         Kokkos::View<Real**> hx("hx", nx, ny), hy("hy", nx, ny);
         Kokkos::View<Real_big**> sx("sx", nx, ny), sx1("sx1", nx, ny), sx2("sx2", nx, ny);
-        Kokkos::View<Real**> ihx("ihx", nx, ny), ihy("ihy", nx, ny);
+        Kokkos::View<Real_big**> split_x("split_x",nx,ny), split_y("split_y",nx,ny);
         
-        Kokkos::View<Real*> gi2("gi2", nx), gi3("gi3", nx), fi1("fi1", nx), fi2("fi2", nx), fi3("fi3", nx);
-        Kokkos::View<Real*> gj2("gj2", ny), gj3("gj3", ny), fj1("fj1", ny), fj2("fj2", ny), fj3("fj3", ny);
+        Kokkos::View<Real_big*> gi2("gi2", nx), gi3("gi3", nx), fi1("fi1", nx), fi2("fi2", nx), fi3("fi3", nx);
+        Kokkos::View<Real_big*> gj2("gj2", ny), gj3("gj3", ny), fj1("fj1", ny), fj2("fj2", ny), fj3("fj3", ny);
         auto gi2_h = Kokkos::create_mirror_view(gi2); auto gi3_h = Kokkos::create_mirror_view(gi3);
         auto fi1_h = Kokkos::create_mirror_view(fi1); auto fi2_h = Kokkos::create_mirror_view(fi2); auto fi3_h = Kokkos::create_mirror_view(fi3);
         auto gj2_h = Kokkos::create_mirror_view(gj2); auto gj3_h = Kokkos::create_mirror_view(gj3);
@@ -444,21 +462,18 @@ public:
         for (int i = 0; i < nx; i++) { gi2_h(i) = 1.0; gi3_h(i) = 1.0; fi1_h(i) = 0.0; fi2_h(i) = 1.0; fi3_h(i) = 1.0; }
         for (int j = 0; j < ny; j++) { gj2_h(j) = 1.0; gj3_h(j) = 1.0; fj1_h(j) = 0.0; fj2_h(j) = 1.0; fj3_h(j) = 1.0; }
 
-        double coeff_pml = 0.8;
-        for (int i = 1; i <= npml; i++) {
-            double xnum = npml - i; double xd = npml; double xxn = xnum / xd;
-            double xn = coeff_pml * std::pow(xxn, 3);
-            gi2_h(i - 1) = 1.0 / (1.0 + xn); gi2_h(nx - 1 - i) = 1.0 / (1.0 + xn);
-            gi3_h(i - 1) = (1.0 - xn) / (1.0 + xn); gi3_h(nx - 1 - i) = (1.0 - xn) / (1.0 + xn);
-            gj2_h(i - 1) = 1.0 / (1.0 + xn); gj2_h(ny - 1 - i) = 1.0 / (1.0 + xn);
-            gj3_h(i - 1) = (1.0 - xn) / (1.0 + xn); gj3_h(ny - 1 - i) = (1.0 - xn) / (1.0 + xn);
-            xxn = (xnum - 0.5) / xd; xn = coeff_pml * std::pow(xxn, 3);
-            fi1_h(i - 1) = xn / 2.0; fi1_h(nx - 2 - i) = xn / 2.0;
-            fi2_h(i - 1) = 1.0 / (1.0 + xn); fi2_h(nx - 2 - i) = 1.0 / (1.0 + xn);
-            fi3_h(i - 1) = (1.0 - xn) / (1.0 + xn); fi3_h(nx - 2 - i) = (1.0 - xn) / (1.0 + xn);
-            fj1_h(i - 1) = xn / 2.0; fj1_h(ny - 2 - i) = xn / 2.0;
-            fj2_h(i - 1) = 1.0 / (1.0 + xn); fj2_h(ny - 2 - i) = 1.0 / (1.0 + xn);
-            fj3_h(i - 1) = (1.0 - xn) / (1.0 + xn); fj3_h(ny - 2 - i) = (1.0 - xn) / (1.0 + xn);
+        // Matched cubic profiles, sampled on integer E and half-integer H sites.
+        // q = sigma*dt/(2*epsilon0), qmax=0.8 at Courant number 0.5.
+        if (npml<0 || 2*npml+4>=std::min(nx,ny))
+            throw std::runtime_error("Invalid PML thickness");
+        const double qmax=1.6*coeff_EH;
+        for(int k=0;k<npml;++k){
+            double q=qmax*std::pow((npml-k)/double(npml),3);
+            double r=qmax*std::pow((npml-k-0.5)/double(npml),3);
+            for(int i:{k,nx-1-k}){gi2_h(i)=1./(1.+q);gi3_h(i)=(1.-q)/(1.+q);}
+            for(int j:{k,ny-1-k}){gj2_h(j)=1./(1.+q);gj3_h(j)=(1.-q)/(1.+q);}
+            for(int i:{k,nx-2-k}){fi2_h(i)=1./(1.+r);fi3_h(i)=(1.-r)/(1.+r);}
+            for(int j:{k,ny-2-k}){fj2_h(j)=1./(1.+r);fj3_h(j)=(1.-r)/(1.+r);}
         }
         Kokkos::deep_copy(gi2, gi2_h); Kokkos::deep_copy(gi3, gi3_h);
         Kokkos::deep_copy(fi1, fi1_h); Kokkos::deep_copy(fi2, fi2_h); Kokkos::deep_copy(fi3, fi3_h);
@@ -607,9 +622,9 @@ public:
 
 
             if (params_.mode == "O") {
-                Run_O_Mode_Iteration(FDTD_cfg, ant_cfg, receive_ants_num, ne_2d, is_metal, receive_idx, src_i_rece, receive_ey, ey, omega_pe_2D, n, signal, coeff_EH, dz, hx, hy, sx, sx1, sx2, ihx, ihy, mode_profile, gi2, gi3, gj2, gj3, fi1, fi2, fi3, fj1, fj2, fj3);
+                Run_O_Mode_Iteration(FDTD_cfg, ant_cfg, receive_ants_num, ne_2d, is_metal, receive_idx, src_i_rece, receive_ey, ey, omega_pe_2D, n, signal, coeff_EH, dz, hx, hy, sx, sx1, sx2, split_x, split_y, mode_profile, gi2, gi3, gj2, gj3, fi1, fi2, fi3, fj1, fj2, fj3);
             } else if (params_.mode == "X") {
-                Run_X_Mode_Iteration(FDTD_cfg, ant_cfg, receive_ants_num, ne_2d, is_metal, receive_idx, src_i_rece, receive_ey, ey, omega_ce_2D, n, signal, coeff_EH, ex, jx, jy, hz, gi2, gi3, gj2, gj3, fi1, fi2, fi3, fj1, fj2, fj3, jx_next, jy_next);
+                Run_X_Mode_Iteration(FDTD_cfg, ant_cfg, receive_ants_num, ne_2d, is_metal, receive_idx, src_i_rece, receive_ey, ey, omega_ce_2D, n, signal, coeff_EH, ex, jx, jy, hz, gi2, gi3, gj2, gj3, fi1, fi2, fi3, fj1, fj2, fj3, jx_next, jy_next, split_x, split_y);
             }
 
             if (n % 20000 == 0) {

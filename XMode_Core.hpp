@@ -19,7 +19,7 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
                           Kokkos::View<int*> src_i_rece,
                           Kokkos::View<Real**> receive_ez_record, // Ez [num_ants, nsteps]
                           
-						  Kokkos::View<Real**> ey,
+						  Kokkos::View<Real_big**> ey,
 						  Kokkos::View<Real_big**> omega_ce_2D,
 						  
 						  
@@ -31,18 +31,20 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
 						Kokkos::View<Real**> jx,
 						Kokkos::View<Real**> jy,
 						Kokkos::View<Real**> hz,
-						Kokkos::View<Real*> gi2,
-						Kokkos::View<Real*> gi3,
-						Kokkos::View<Real*> gj2,
-						Kokkos::View<Real*> gj3,
-						Kokkos::View<Real*> fi1,
-						Kokkos::View<Real*> fi2,
-						Kokkos::View<Real*> fi3,
-						Kokkos::View<Real*> fj1,
-						Kokkos::View<Real*> fj2,
-						Kokkos::View<Real*> fj3,
+						Kokkos::View<Real_big*> gi2,
+						Kokkos::View<Real_big*> gi3,
+						Kokkos::View<Real_big*> gj2,
+						Kokkos::View<Real_big*> gj3,
+						Kokkos::View<Real_big*> fi1,
+						Kokkos::View<Real_big*> fi2,
+						Kokkos::View<Real_big*> fi3,
+						Kokkos::View<Real_big*> fj1,
+						Kokkos::View<Real_big*> fj2,
+						Kokkos::View<Real_big*> fj3,
                         Kokkos::View<Real**> jx_next,
-                        Kokkos::View<Real**> jy_next
+                        Kokkos::View<Real**> jy_next,
+                        Kokkos::View<Real_big**> split_x,
+                        Kokkos::View<Real_big**> split_y
 
 
 
@@ -55,7 +57,7 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
     int nx = cfg.nx; int ny = cfg.ny;
     Real_big dt = cfg.dt; Real_big dx = cfg.dx; Real_big dy = cfg.dy;
     Real_big vc = cfg.vc;
-    int n = current_step;
+    int n = current_step; const int layer = cfg.npml;
 	const Real_big eps0 = 8.854e-12,me = 9.109e-31,qe = 1.602e-19;
     const Real_big mu0  = 1.2566370614e-6;
 
@@ -69,13 +71,14 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
 	
 	
     Kokkos::parallel_for("Update_J_Race_Free", 
-        Kokkos::MDRangePolicy<Kokkos::Rank<2>>({1, 1}, {nx - 2, ny - 2}),
+        Kokkos::MDRangePolicy<Kokkos::Rank<2>>({1, 1}, {nx - 1, ny - 1}),
         KOKKOS_LAMBDA(const int i, const int j) {  
 
-            Real_big ne_jx = 0.5 * (ne_2d(i, j) + ne_2d(i, j-1));
-            Real_big wc_jx = 0.5 * (omega_ce_2D(i, j) + omega_ce_2D(i, j-1));
-            Real_big ne_jy = 0.5 * (ne_2d(i, j) + ne_2d(i-1, j));
-            Real_big wc_jy = 0.5 * (omega_ce_2D(i, j) + omega_ce_2D(i-1, j));
+            // Material data are nodal. Jx shares Ex(i+1/2,j), Jy shares Ey(i,j+1/2).
+            Real_big ne_jx = 0.5 * (ne_2d(i, j) + ne_2d(i+1, j));
+            Real_big wc_jx = 0.5 * (omega_ce_2D(i, j) + omega_ce_2D(i+1, j));
+            Real_big ne_jy = 0.5 * (ne_2d(i, j) + ne_2d(i, j+1));
+            Real_big wc_jy = 0.5 * (omega_ce_2D(i, j) + omega_ce_2D(i, j+1));
 
 
 
@@ -87,7 +90,7 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
             Real_big nu = vc;
             Real_big alpha = 1.0 - 0.5 * nu * dt;
             Real_big beta  = 1.0 + 0.5 * nu * dt;
-            Real_big damp = static_cast<Real_big>(fi3(i)) * static_cast<Real_big>(fj3(j));
+            Real_big damp;
             damp = 1.0;
 
 
@@ -96,7 +99,7 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
                 Real_big wc_dt_x = wc_jx * dt;
                 Real_big denom_x = beta * beta + 0.25 * wc_dt_x * wc_dt_x; 
                 Real_big coeff_J_self_x  = (alpha * beta - 0.25 * wc_dt_x * wc_dt_x) / denom_x;
-                Real_big coeff_J_cross_x = (beta * wc_dt_x) / denom_x;
+                Real_big coeff_J_cross_x = wc_dt_x / denom_x;
                 Real_big coeff_E_base_x  = eps0 * wp_sq_x * dt / denom_x;
                 Real_big coeff_E_cross_x = 0.5 * wc_dt_x / beta; 
                 Real_big jx_old = static_cast<Real_big>(jx(i, j)); 
@@ -119,7 +122,7 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
                 Real_big wc_dt_y = wc_jy * dt;
                 Real_big denom_y = beta * beta + 0.25 * wc_dt_y * wc_dt_y; 
                 Real_big coeff_J_self_y  = (alpha * beta - 0.25 * wc_dt_y * wc_dt_y) / denom_y;
-                Real_big coeff_J_cross_y = (beta * wc_dt_y) / denom_y;
+                Real_big coeff_J_cross_y = wc_dt_y / denom_y;
                 Real_big coeff_E_base_y  = eps0 * wp_sq_y * dt / denom_y;
                 Real_big coeff_E_cross_y = 0.5 * wc_dt_y / beta; 
                 Real_big jy_old = static_cast<Real_big>(jy(i, j)); 
@@ -260,7 +263,7 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
 
 
     	Kokkos::parallel_for("Update_Hz_Field_Pure", 
-        Kokkos::MDRangePolicy<Kokkos::Rank<2>>({1, 1}, {nx - 2, ny - 2}),
+        Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {nx - 1, ny - 1}),
         KOKKOS_LAMBDA(const int i, const int j) {
 					
 
@@ -278,12 +281,13 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
                 Real_big curl_E = (ex_ij1 - ex_ij) / dy - (ey_i1j - ey_ij) / dx;
                 Real_big hz_old = static_cast<Real_big>(hz(i, j));
                 
-                Real_big fi3_v  = static_cast<Real_big>(fi3(i));
-                Real_big fj3_v  = static_cast<Real_big>(fj3(j));
-                Real_big fi2_v  = static_cast<Real_big>(fi2(i));
-                Real_big fj2_v  = static_cast<Real_big>(fj2(j));
-
-                Real_big new_hz = fi3_v * fj3_v * hz_old + fi2_v * fj2_v * (dt / mu0) * curl_E;
+                Real_big new_hz=hz_old+(dt/mu0)*curl_E;
+                if (i<layer || j<layer || i>=nx-1-layer || j>=ny-1-layer) {
+                    // Hz = Hzx + Hzy. Damping acts only on the matching derivative.
+                    split_x(i,j)=Real_big(fi3(i))*split_x(i,j)-Real_big(fi2(i))*(dt/mu0)*(ey_i1j-ey_ij)/dx;
+                    split_y(i,j)=Real_big(fj3(j))*split_y(i,j)+Real_big(fj2(j))*(dt/mu0)*(ex_ij1-ex_ij)/dy;
+                    new_hz=split_x(i,j)+split_y(i,j);
+                }
                 hz(i, j) = static_cast<Real>(new_hz);
 
 				//Real curl_E = (ex(i, j + 1) - ex(i, j)) / dy - (ey(i + 1, j) - ey(i, j)) / dx;
@@ -297,7 +301,7 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
 
 
         Kokkos::parallel_for("MXYK_E_Update_Pure", 
-        Kokkos::MDRangePolicy<Kokkos::Rank<2>>({1, 1}, {nx - 2, ny - 2}),
+        Kokkos::MDRangePolicy<Kokkos::Rank<2>>({1, 1}, {nx - 1, ny - 1}),
         KOKKOS_LAMBDA(const int i, const int j) {
             Real_big hz_ij   = static_cast<Real_big>(hz(i, j));
             Real_big hz_ij1  = static_cast<Real_big>(hz(i, j - 1));
@@ -320,7 +324,7 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
             Real_big new_ey = gi3_v * ey_old - gi2_v * dt_eps * curl_hy - gi2_v * dt_eps * jy_v;
 
             ex(i, j) = static_cast<Real>(new_ex);
-            ey(i, j) = static_cast<Real>(new_ey);
+            ey(i, j) = static_cast<Real_big>(new_ey);
 
         }
                 
@@ -329,19 +333,15 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
 	
 	
 	
-	int start_j = ant_cfg.local_src_y_down; 
-    int end_j   = ant_cfg.local_src_y_up; 
-    Kokkos::parallel_for("Inject_Source", Kokkos::RangePolicy<int>(start_j, end_j + 1), 
-		KOKKOS_LAMBDA(const int j) {
-			int total_cells = abs(end_j - start_j);
-			int local_j = abs(j - start_j);
-			Real mode_profile = Kokkos::sin(3.141592653589793 * static_cast<Real>(local_j) / static_cast<Real>(total_cells));
-			ey(ant_cfg.src_i_inj, j) += signal * mode_profile; 
-		}
-    );
-			
-
-    
+	const int start_j = ant_cfg.local_src_y_down;
+    const int end_j = ant_cfg.local_src_y_up;
+    // Assumption: 2-D vacuum parallel-plate fundamental (normal Ey).
+    // Ey(i,j) is on the edge between nodes j and j+1. A soft electric source
+    // launches in both directions. The outward wave terminates in the PML.
+    Kokkos::parallel_for("Inject_X_Source", Kokkos::RangePolicy<int>(start_j,end_j),
+        KOKKOS_LAMBDA(const int j) {
+            ey(ant_cfg.src_i_inj,j) += signal;
+        });
     Kokkos::parallel_for("Apply_Antenna_PEC", 
         Kokkos::MDRangePolicy<Kokkos::Rank<2>>({1, 1}, {nx-1, ny-1}),
         KOKKOS_LAMBDA(const int i, const int j) {
