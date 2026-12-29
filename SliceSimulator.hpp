@@ -106,7 +106,9 @@ public:
         for (int j = 0; j < ny; ++j) cpu_Z[j] = Zmin + j * dy;
 
         GFileData gdata;
-        read_gfile(params_.gfile_path, gdata);
+        if (!read_gfile(params_.gfile_path, gdata)) {
+            throw std::runtime_error("Failed to read input equilibrium: " + params_.gfile_path);
+        }
 
         int turb_mode = params_.turb_mode;
 

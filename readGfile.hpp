@@ -107,6 +107,10 @@ inline bool read_gfile(const std::string& gfile_path, GFileData& gdata) {
     gdata.nw = std::stoi(tokens[tokens.size() - 2]); 
     gdata.nh = std::stoi(tokens[tokens.size() - 1]); 
 
+    if (gdata.nw < 2 || gdata.nh < 2) {
+        std::cerr << ">>> [ERROR] Invalid GEQDSK dimensions." << std::endl;
+        return false;
+    }
     std::vector<double> data;
     while (std::getline(infile, line)) {
         std::string trimmed_line = trim_string(line);
@@ -152,10 +156,15 @@ inline bool read_gfile(const std::string& gfile_path, GFileData& gdata) {
     for (int i = 0; i < gdata.nw; ++i) gdata.g_R[i] = gdata.rleft + (static_cast<double>(i) / (gdata.nw - 1)) * gdata.rdim;
     for (int j = 0; j < gdata.nh; ++j) gdata.g_Z[j] = (gdata.zmid - gdata.zdim / 2.0) + (static_cast<double>(j) / (gdata.nh - 1)) * gdata.zdim;
 
-    // 提取 2D \psi 矩阵数据 (位于文件末尾 nw * nh 个元素)
-    int total_parsed = data.size();
-    int start_idx = total_parsed - gdata.nw * gdata.nh;
-    gdata.psi_2d.assign(data.begin() + start_idx, data.end());
+    // GEQDSK has 20 scalars and four radial arrays before PSIRZ.
+    // QPSI follows PSIRZ and must not be counted as the last flux row.
+    const std::size_t first = 20u + 4u * static_cast<std::size_t>(gdata.nw);
+    const std::size_t count = static_cast<std::size_t>(gdata.nw) * gdata.nh;
+    if (data.size() < first || data.size() - first < count) {
+        std::cerr << ">>> [ERROR] G-file is missing part of PSIRZ." << std::endl;
+        return false;
+    }
+    gdata.psi_2d.assign(data.begin() + first, data.begin() + first + count);
 
     // 计算中赤道面上的小半径 a (Minor Radius)
     int g_j_mid = 0;
