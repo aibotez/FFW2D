@@ -385,57 +385,122 @@ public:
             }
         }
 
-        const double horn_length_cells = (params_.antenna_horn_length > 0.0) ? params_.antenna_horn_length / dx : 120.0;
-        const int launch_ant_x_idx = int(nx * (params_.antenna_launch_R - Rmin) / (Rmax - Rmin));
-        const int launch_ant_y_idx = int(ny * std::abs((params_.antenna_launch_Z - Zmin) / (Zmax - Zmin)));
-        AntennaConfig ant_cfg(f, dx, params_.antenna_launch_angle, static_cast<double>(launch_ant_x_idx), static_cast<double>(launch_ant_y_idx), nx, horn_length_cells, params_.antenna_horn_angle);
-        initialize_tilted_antenna(is_metal_h, nx, ny, npml,ant_cfg);
+        const auto& p=params_;
 
+        AntennaConfig ant_cfg{};
 
-
-        Kokkos::View<int**> receive_idx("receive_idx", receive_ants_num, 2);
-        Kokkos::View<Real**> receive_ey("receive_ey", receive_ants_num, nsteps_per_slice);
-        Kokkos::View<int*> src_i_rece("src_i_rece", receive_ants_num);
-        auto receive_idx_h = Kokkos::create_mirror_view(receive_idx);
-        auto src_i_rece_h = Kokkos::create_mirror_view(src_i_rece);
-
-        const double rx_horn_length_cells = (params_.antenna_rx_horn_length > 0.0) ? params_.antenna_rx_horn_length / dx : 120.0;
-        for (int i = 0; i < receive_ants_num; i++) {
-            AntennaConfig ant_cfg_receive(f, dx, params_.antenna_rx_angle[i], int(nx*(params_.antenna_rx_R[i]-Rmin)/(Rmax-Rmin)), int(ny*(params_.antenna_rx_Z[i]-Zmin)/(Zmax-Zmin)), nx, rx_horn_length_cells, params_.antenna_rx_horn_angle);
-            initialize_tilted_antenna(is_metal_h, nx, ny, npml,ant_cfg_receive);
-            receive_idx_h(i, 0) = ant_cfg_receive.local_src_y_down;
-            receive_idx_h(i, 1) = ant_cfg_receive.local_src_y_up;
-            src_i_rece_h(i) = ant_cfg_receive.src_i_inj;
+        Kokkos::View<int**> receive_idx("receive_idx",receive_ants_num,2);
+        Kokkos::View<Real**> receive_ey("receive_ey",receive_ants_num,nsteps_per_slice);
+        Kokkos::View<int*> src_i_rece("src_i_rece",receive_ants_num);
+        auto receive_idx_h=Kokkos::create_mirror_view(receive_idx);
+        auto src_i_rece_h=Kokkos::create_mirror_view(src_i_rece);
+        auto M=Kokkos::create_mirror(is_metal);
+        auto H=Kokkos::create_mirror(is_metal);
+        for(int i=0;i<nx;i++)for(int j=0;j<ny;j++){
+            H(i,j)=is_metal_h(i,j) || (i+1<nx && is_metal_h(i+1,j)) ||
+                (j+1<ny && is_metal_h(i,j+1)) || (i+1<nx && j+1<ny && is_metal_h(i+1,j+1));
         }
-
-        
-
-        // Locate the inner wall faces on the actual injection plane using the
-        // horizontal feed centre, independently of the receive normalisation.
-        const int si = ant_cfg.src_i_inj;
-        if (si < npml || si >= nx-npml || si<1 || si>=nx-2)
-            throw std::runtime_error("Source plane outside the active mesh");
-        const int mid = static_cast<int>(std::lround(ant_cfg.center_y - ant_cfg.local_wg_back * ant_cfg.sin_t));
-        if (mid<=npml || mid>=ny-npml-1 || is_metal_h(si,mid))
-            throw std::runtime_error("Invalid source centre or blocked feed");
-        int lower=mid, upper=mid;
-        while (lower>npml && !is_metal_h(si,lower)) --lower;
-        while (upper<ny-1-npml && !is_metal_h(si,upper)) ++upper;
-        if (lower<=npml || upper>=ny-1-npml || upper-lower<3 || upper-lower>ant_cfg.wg_width+3)
-            throw std::runtime_error("Invalid launch aperture at the injection plane");
-        // These indices are on the two metal nodes. O drives the interior nodes.
-        ant_cfg.update_geometry(upper,lower);
-        const int span=upper-lower;
-        cout<<"[feed] i="<<si<<" lower="<<lower<<" upper="<<upper<<" mode="<<params_.mode<<endl;
-        Kokkos::View<Real*> mode_profile("mode_profile", span+1);
-        auto mode_profile_h = Kokkos::create_mirror_view(mode_profile);
-        for(int t=0;t<=span;++t)
-            mode_profile_h(t) = static_cast<Real>(std::sin(pi * t / span));
-        Kokkos::deep_copy(mode_profile, mode_profile_h);
-
-        Kokkos::deep_copy(receive_idx, receive_idx_h);
-        Kokkos::deep_copy(src_i_rece, src_i_rece_h);
-        Kokkos::deep_copy(is_metal, is_metal_h);
+        std::vector<std::array<float,4>> weights(1);
+        scheme_b::OBoundary ob;
+        const scheme_b::Profile profile(p.tx_profile),rxprofile(p.rx_profile),rx2profile(p.rx2_profile);
+        auto cells=[&](double length){
+            if(!(length>=dx/2 && length<=std::max(nx,ny)*dx))
+                throw std::runtime_error("Antenna dimension outside grid or unresolved");
+            return int(std::lround(length/dx));
+        };
+        if(p.rx_margin>p.rx_wall) throw std::runtime_error("RX averaging margin exceeds wall");
+        int margin=int(std::lround(p.rx_margin/dx));
+        for(int a=-1;a<receive_ants_num;++a){
+            bool tx=a<0;
+            double R=tx?p.antenna_launch_R:p.antenna_rx_R[a];
+            double Z=tx?p.antenna_launch_Z:p.antenna_rx_Z[a];
+            if(R<Rmin || R>=Rmax || Z<Zmin || Z>=Zmax)
+                throw std::runtime_error("Antenna position outside domain");
+            scheme_b::Guide g{int(nx*(R-Rmin)/(Rmax-Rmin)),int(ny*(Z-Zmin)/(Zmax-Zmin)),
+                nx-npml-(tx?p.tx_offset:p.rx_offset),cells((tx?p.tx_width:p.rx_width)/2),
+                cells(tx?p.tx_wall:p.rx_wall),cells(tx?p.antenna_horn_length:p.antenna_rx_horn_length),
+                cells(p.bend_lead),cells(p.bend_length),p.flare_step,p.bend_step,
+                tx?p.antenna_launch_angle:p.antenna_rx_angle[a],
+                tx?p.antenna_horn_angle:p.antenna_rx_horn_angle,tx?p.tx_ratio:p.rx_ratio};
+            if(std::abs(g.angle)>=90 || g.flare<0 || g.flare>=90 || g.port<=g.cx ||
+               g.cx<=npml || g.half*g.ratio<1 || g.flareStep>nx || g.bendStep>nx ||
+               (!tx && margin>g.wall))
+                throw std::runtime_error("Invalid angle, opening, port or discretization");
+            int center=g.cy;
+            const auto& shape = tx ? profile : (a==1 ? rx2profile : rxprofile);
+            bool straight=p.mode=="X" && !tx && g.angle==0 && g.ratio==1 && shape.y.size()==2;
+            scheme_b::Table nodes;
+            auto rows=straight?scheme_b::straightReceiver(g,nx,ny,npml,p.antenna_rx_horn_length/dx,nodes):
+                scheme_b::generate(g,nx,center,shape.y.size()==2?nullptr:&shape,p.mode=="O"?&ob:nullptr);
+            for(const auto& [index,row]:rows){
+                auto [i,j]=index;
+                if(i<npml || i>=nx || j<npml || j>=ny-npml || H(i,j))
+                    throw std::runtime_error("Antenna "+std::to_string(a)+" out of bounds or overlapping at "+
+                        std::to_string(i)+","+std::to_string(j));
+                auto [v,b,t,l,r]=row;
+                if(!v){H(i,j)=1;if(!straight && p.mode=="X")is_metal_h(i,j)=1;continue;}
+                double eff=std::max(v,(b+t+l+r)/p.cut_limit);
+                if(weights.size()>size_t(std::numeric_limits<int>::max()>>4))
+                    throw std::runtime_error("Too many cut cells for packed mask");
+                H(i,j)=int(weights.size())<<4;
+                weights.push_back({float(b/eff),float(t/eff),float(l/eff),float(r/eff)});
+            }
+            for(const auto& entry:nodes)is_metal_h(entry.first.first,entry.first.second)=1;
+            int lo=center-g.half,hi=center+g.half;
+            if(lo<=npml || hi>=ny-npml) throw std::runtime_error("Feed outside interior");
+            for(int j=lo-1;j<=hi;++j)
+                if(bool(H(g.port,j)&1)!=(j<lo || j>=hi)) throw std::runtime_error("Blocked or missing port");
+            if(tx)ant_cfg={g.port,lo,hi};
+            else{
+                receive_idx_h(a,0)=lo-margin;
+                receive_idx_h(a,1)=hi+margin;
+                src_i_rece_h(a)=g.port;
+            }
+            cout<<(tx?"TX":"RX")<<" id="<<a<<" R="<<R<<" Z="<<Z<<" angle="<<g.angle
+                <<" throat="<<g.cx<<","<<g.cy<<" feed="<<g.port<<","<<center
+                <<" width="<<2*g.half<<" wall="<<g.wall<<" horn="<<g.length<<endl;
+        }
+        Kokkos::deep_copy(receive_idx,receive_idx_h);
+        Kokkos::deep_copy(src_i_rece,src_i_rece_h);
+        if(p.mode=="O"){
+            auto gradients=ob.finish(is_metal_h,nx,ny,p.cut_limit);
+            weights.resize(1);
+            Kokkos::deep_copy(M,is_metal_h);
+            for(auto& [idx,w]:gradients){
+                auto [i,j]=idx;
+                if(weights.size()>size_t(std::numeric_limits<int>::max()>>4))
+                    throw std::runtime_error("Too many O cut edges");
+                M(i,j)|=int(weights.size())<<4;
+                weights.push_back({w[0],w[1],0,0});
+            }
+            const int port=ant_cfg.src_i_inj;
+            for(int j=ant_cfg.local_src_y_down;j<=ant_cfg.local_src_y_up;j++){
+                bool wall=j==ant_cfg.local_src_y_down||j==ant_cfg.local_src_y_up;
+                if(bool(is_metal_h(port,j))!=wall)throw std::runtime_error("O port PEC mismatch");
+            }
+        }
+        Kokkos::View<float*[4]> cut("cut",weights.size());
+        auto ch=Kokkos::create_mirror_view(cut);
+        for(size_t i=0;i<weights.size();++i)for(int k=0;k<4;++k)ch(i,k)=weights[i][k];
+        cout<<"Conformal cells: "<<weights.size()-1<<endl;
+        if(p.mode=="X")for(int i=0;i<nx;i++)for(int j=0;j<ny;j++){
+            bool h=H(i,j)&1;
+            bool ex0=h || (j && (H(i,j-1)&1));
+            bool ey0=h || (i && (H(i-1,j)&1));
+            M(i,j)=H(i,j)+2*ex0+4*ey0+8*is_metal_h(i,j);
+        }
+        Kokkos::deep_copy(cut,ch);
+        // O uses nodal PEC bits and positive-edge gradient indices.
+        const int span=ant_cfg.local_src_y_up-ant_cfg.local_src_y_down;
+        Kokkos::View<Real*> mode_profile("mode_profile",span+1);
+        if(p.mode=="X") {
+            Kokkos::deep_copy(is_metal,M);
+        } else {
+            auto mp=Kokkos::create_mirror_view(mode_profile);
+            for(int t=0;t<=span;++t)mp(t)=static_cast<Real>(std::sin(pi*t/span));
+            Kokkos::deep_copy(mode_profile,mp);
+            Kokkos::deep_copy(is_metal,M);
+        }
         Kokkos::deep_copy(omega_pe_2D, omega_pe_2D_h);
         Kokkos::deep_copy(omega_ce_2D, omega_ce_2D_h);
         Kokkos::deep_copy(ne_2d, ne_2d_h);
@@ -624,9 +689,9 @@ public:
 
 
             if (params_.mode == "O") {
-                Run_O_Mode_Iteration(FDTD_cfg, ant_cfg, receive_ants_num, ne_2d, is_metal, receive_idx, src_i_rece, receive_ey, ey, omega_pe_2D, n, signal, coeff_EH, dz, hx, hy, sx, sx1, sx2, split_x, split_y, mode_profile, gi2, gi3, gj2, gj3, fi1, fi2, fi3, fj1, fj2, fj3);
+                Run_O_Mode_Iteration(FDTD_cfg, ant_cfg, receive_ants_num, ne_2d, is_metal, cut, receive_idx, src_i_rece, receive_ey, ey, omega_pe_2D, n, signal, coeff_EH, dz, hx, hy, sx, sx1, sx2, split_x, split_y, mode_profile, gi2, gi3, gj2, gj3, fi1, fi2, fi3, fj1, fj2, fj3);
             } else if (params_.mode == "X") {
-                Run_X_Mode_Iteration(FDTD_cfg, ant_cfg, receive_ants_num, ne_2d, is_metal, receive_idx, src_i_rece, receive_ey, ey, omega_ce_2D, n, signal, coeff_EH, ex, jx, jy, hz, gi2, gi3, gj2, gj3, fi1, fi2, fi3, fj1, fj2, fj3, jx_next, jy_next, split_x, split_y);
+                Run_X_Mode_Iteration(FDTD_cfg, ant_cfg, receive_ants_num, ne_2d, is_metal, cut, receive_idx, src_i_rece, receive_ey, ey, omega_ce_2D, n, signal, coeff_EH, ex, jx, jy, hz, gi2, gi3, gj2, gj3, fi1, fi2, fi3, fj1, fj2, fj3, jx_next, jy_next, split_x, split_y);
             }
 
             if (n % 20000 == 0) {

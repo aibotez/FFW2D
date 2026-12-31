@@ -14,6 +14,7 @@ void Run_O_Mode_Iteration(const FDTDConfig& cfg,
                         int receive_ants_num,
                         const Kokkos::View<Real_big**> ne_2d,
                         const Kokkos::View<int**> is_metal,
+                        const Kokkos::View<float*[4]> cut,
                         const Kokkos::View<int**> receive_idx,
                         const Kokkos::View<int*> src_i_rece,
                         const Kokkos::View<Real**> receive_ez_record, // [num_ants, nsteps]
@@ -91,7 +92,8 @@ void Run_O_Mode_Iteration(const FDTDConfig& cfg,
     Kokkos::parallel_for("O_Mode_Apply_Antenna_PEC", 
         Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {nx, ny}),
         KOKKOS_LAMBDA(const int i, const int j) {
-            if (is_metal(i, j) == 1) {
+            if (is_metal(i, j) & 1) {
+                split_x(i,j)=0; split_y(i,j)=0;
                 dz(i, j)  = 0.0;
                 ez(i, j)  = 0.0;
                 sx(i, j)  = 0.0; 
@@ -166,26 +168,16 @@ void Run_O_Mode_Iteration(const FDTDConfig& cfg,
     Kokkos::parallel_for("O_Mode_Update_H_Fields", 
         Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {nx - 1, ny - 1}),
         KOKKOS_LAMBDA(const int ii, const int jj) {
+            // Ez=0 at the edge/PEC intersection. The inverse free length
+            // converts the nodal difference into the one-sided derivative.
+            const int k=is_metal(ii,jj)>>4;
+            const Real_big wy=k?cut(k,1):1.f, wx=k?cut(k,0):1.f;
             const Real_big dey=Real_big(ez(ii,jj))-Real_big(ez(ii,jj+1));
             const Real_big dex=Real_big(ez(ii+1,jj))-Real_big(ez(ii,jj));
-            hx(ii,jj)=Real(Real_big(fj3(jj))*Real_big(hx(ii,jj))+Real_big(fj2(jj))*Real_big(coeff_EH)*(dx/dy)*dey);
-            hy(ii,jj)=Real(Real_big(fi3(ii))*Real_big(hy(ii,jj))+Real_big(fi2(ii))*Real_big(coeff_EH)*dex);
+            hx(ii,jj)=Real(Real_big(fj3(jj))*Real_big(hx(ii,jj))+Real_big(fj2(jj))*Real_big(coeff_EH)*(dx/dy)*wy*dey);
+            hy(ii,jj)=Real(Real_big(fi3(ii))*Real_big(hy(ii,jj))+Real_big(fi2(ii))*Real_big(coeff_EH)*wx*dex);
         }
     );
-
-
-
-    Kokkos::parallel_for("O_Mode_Apply_Antenna_PEC", 
-        Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {nx, ny}),
-        KOKKOS_LAMBDA(const int i, const int j) {
-            if (j + 1 < ny && (is_metal(i, j) == 0) && (is_metal(i, j+1) == 1)) {
-                hy(i, j)  = 0.0;
-            }
-            if (j > 0 && (is_metal(i, j) == 0) && (is_metal(i, j-1) == 1)) {
-                hy(i, j)  = 0.0;
-            }
-        }
-    );
-
-
+    // For two PEC endpoints the difference is zero. Do not erase Hy on
+    // adjacent air rows: these are not magnetic samples on the wall.
 }

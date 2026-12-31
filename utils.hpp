@@ -1,6 +1,8 @@
 #include <iostream>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
+#include <limits>
 #include <string>
 #include <algorithm>
 #include <map>
@@ -402,6 +404,12 @@ struct InputParameters {
 	
 
 
+    int antenna_scale_mode = 1;
+    double cut_limit{};
+    double tx_width{}, rx_width{}, tx_wall{}, rx_wall{}, bend_lead{}, bend_length{};
+    double tx_ratio{}, rx_ratio{}, rx_margin{};
+    int tx_offset{}, rx_offset{}, flare_step{}, bend_step{};
+    std::vector<double> tx_profile, rx_profile, rx2_profile;
     double antenna_launch_R;
     double antenna_launch_Z;
     double antenna_launch_angle;
@@ -504,6 +512,8 @@ bool read_input_file(const std::string& filename, InputParameters& params) {
     try {
 		
 		params.mode = kv_store["mode"];
+        if (params.mode != "X" && params.mode != "O")
+            throw std::invalid_argument("mode must be X or O");
         params.gfile_path = kv_store["gfile_path"];
         params.density_prof_path = kv_store["density_prof_path"];
         params.temperature_prof_path = kv_store["temperature_prof_path"];
@@ -577,23 +587,127 @@ bool read_input_file(const std::string& filename, InputParameters& params) {
         params.antenna_launch_Z     = std::stod(kv_store["antenna_launch_Z"]);
         params.antenna_launch_angle = std::stod(kv_store["antenna_launch_angle"]);
 
-        auto horn_len_it = kv_store.find("antenna_horn_length");
-        params.antenna_horn_length = (horn_len_it == kv_store.end()) ? -1.0 : std::stod(horn_len_it->second);
+        const auto scale = kv_store.find("antenna_scale_mode");
+        const std::string mode = scale == kv_store.end() ? "1" : scale->second;
+        if (mode != "0" && mode != "1" && mode != "2")
+            throw std::invalid_argument("antenna_scale_mode must be 0, 1 or 2");
+        params.antenna_scale_mode = std::stoi(mode);
+
+        auto required=[&](const std::string& key) {
+            if(!kv_store.count(key)) throw std::runtime_error("Missing input: "+key);
+            return kv_store.at(key);
+        };
+        auto number=[&](const std::string& key) {
+            auto text=required(key);
+            size_t used=0;
+            double x=std::stod(text,&used);
+            if(used!=text.size() || !std::isfinite(x)) throw std::runtime_error("Invalid input: "+key);
+            return x;
+        };
+        auto integer=[&](const std::string& key) {
+            double x=number(key);
+            if(x<0 || x>std::numeric_limits<int>::max() || x!=std::floor(x))
+                throw std::runtime_error("Expected nonnegative integer: "+key);
+            return int(x);
+        };
+        params.rx_num = integer("rx_num");
+        // Match the mesh reference frequency. A sweep uses one fixed geometry.
+        const double f_ref = params.sweep == 1
+            ? (params.f_start + params.f_end) / 2.0 : params.freq_hz;
+        if (!(f_ref > 0) || !std::isfinite(f_ref) || params.xy_div <= 0)
+            throw std::invalid_argument("Invalid antenna reference frequency or xy_div");
+        // Convert to metres once at input time, never in the time or slice loops.
+        const double lambda_ref = 3e8 / f_ref;
+        const double guide_unit = params.antenna_scale_mode == 0 ? 1.0 : lambda_ref;
+        const double horn_unit = params.antenna_scale_mode == 2 ? lambda_ref : 1.0;
+        auto length_m = [&](const char* key, double unit) {
+            const double metres = number(key) * unit;
+            if (!std::isfinite(metres) || metres <= 0)
+                throw std::invalid_argument(std::string("Invalid antenna length: ") + key);
+            return metres;
+        };
         auto horn_ang_it = kv_store.find("antenna_horn_angle");
         params.antenna_horn_angle = (horn_ang_it == kv_store.end()) ? 12.0 : std::stod(horn_ang_it->second);
-        auto rx_horn_len_it = kv_store.find("antenna_rx_horn_length");
-        params.antenna_rx_horn_length = (rx_horn_len_it == kv_store.end()) ? -1.0 : std::stod(rx_horn_len_it->second);
         auto rx_horn_ang_it = kv_store.find("antenna_rx_horn_angle");
         params.antenna_rx_horn_angle = (rx_horn_ang_it == kv_store.end()) ? 12.0 : std::stod(rx_horn_ang_it->second);
 
-        //params.antenna_waist        = std::stod(kv_store["antenna_waist"]);
-
-        params.rx_num             = std::stoi(kv_store["rx_num"]);
 		params.antenna_rx_R = parse_double_array(kv_store["antenna_rx_R"]);
         params.antenna_rx_Z = parse_double_array(kv_store["antenna_rx_Z"]);
 		params.antenna_rx_angle = parse_double_array(kv_store["antenna_rx_angle"]);
         //params.antenna_rx_Z_step = parse_double_array(kv_store["antenna_rx_Z_step"]);
 
+
+        if (params.antenna_rx_R.size() < size_t(params.rx_num) ||
+            params.antenna_rx_Z.size() < size_t(params.rx_num) ||
+            params.antenna_rx_angle.size() < size_t(params.rx_num))
+            throw std::invalid_argument("Supply R, Z and angle for each RX");
+
+        params.antenna_horn_length = length_m("antenna_horn_length", horn_unit);
+        params.antenna_rx_horn_length = params.rx_num || kv_store.count("antenna_rx_horn_length")
+            ? length_m("antenna_rx_horn_length", horn_unit) : -1.0;
+        auto check_position = [&](double r,double z,double tilt) {
+            if (!(r>=params.R_min && r<params.R_max && z>=params.Z_min &&
+                  z<params.Z_max && std::abs(tilt)<90))
+                throw std::invalid_argument("Antenna outside domain or invalid tilt");
+        };
+        check_position(params.antenna_launch_R,params.antenna_launch_Z,params.antenna_launch_angle);
+        for(int i=0;i<params.rx_num;++i)
+            check_position(params.antenna_rx_R[i],params.antenna_rx_Z[i],params.antenna_rx_angle[i]);
+        // In mode 0 the caller supplies physical dimensions. Never infer
+        // a fixed hardware size from the operating frequency.
+        auto guide_length = [&](const char* key, double wavelengths) {
+            if (params.antenna_scale_mode == 0 || kv_store.count(key))
+                return length_m(key, guide_unit);
+            return wavelengths * lambda_ref;
+        };
+        params.tx_width = guide_length("tx_width", 0.6);
+        params.rx_width = guide_length("rx_width", 0.6);
+        params.tx_wall = guide_length("tx_wall", 0.2);
+        params.rx_wall = guide_length("rx_wall", 0.2);
+        params.bend_lead = guide_length("bend_lead", 2.7);
+        params.bend_length = guide_length("bend_length", 9.75);
+        params.rx_margin = params.antenna_scale_mode == 0 || kv_store.count("rx_margin")
+            ? number("rx_margin") * guide_unit : std::min(0.15 * lambda_ref, params.rx_wall);
+        // O uses an equal-width guide. A 0.725 taper on 0.6 lambda is below cutoff.
+        const bool o_mode = params.mode == "O";
+        params.tx_ratio = kv_store.count("tx_ratio") ? number("tx_ratio") : (o_mode ? 1.0 : 0.725);
+        params.rx_ratio = kv_store.count("rx_ratio") ? number("rx_ratio") : 1.0;
+        params.tx_offset = kv_store.count("tx_offset") ? integer("tx_offset") : 10;
+        params.rx_offset = kv_store.count("rx_offset") ? integer("rx_offset") : 10;
+        params.flare_step = kv_store.count("flare_step") ? integer("flare_step") : 3;
+        params.bend_step = kv_store.count("bend_step") ? integer("bend_step") : 2;
+        if (params.tx_ratio<=0 || params.tx_ratio>1 || params.rx_ratio<=0 || params.rx_ratio>1 ||
+            params.rx_margin<0 || params.rx_margin>params.rx_wall ||
+            !params.tx_offset || !params.rx_offset || !params.flare_step || !params.bend_step)
+            throw std::invalid_argument("Invalid guide, margin, port, segment step or horn length");
+        auto profile = [&](const char* key) {
+            std::string text = required(key);
+            if (text.front()=='[' && text.back()==']') text=text.substr(1,text.size()-2);
+            std::istringstream list(text);
+            std::vector<double> v;
+            std::string token;
+            while (std::getline(list,token,',')) {
+                token=trim(token);
+                size_t used=0;
+                double y=std::stod(token,&used);
+                if (used!=token.size() || !std::isfinite(y))
+                    throw std::invalid_argument(std::string("Invalid knot in ")+key);
+                v.push_back(y);
+            }
+            if (v.size()<2 || text.back()==',' || v.front()!=0 || v.back()!=1 ||
+                !std::is_sorted(v.begin(),v.end()))
+                throw std::invalid_argument(std::string(key)+" must increase from 0 to 1");
+            return v;
+        };
+        if (kv_store.count("tx_profile")) params.tx_profile = profile("tx_profile");
+        else if (o_mode) params.tx_profile = {0,0.08142,0.17769,0.22621,0.30479,0.31742,0.38224,0.45018,0.57637,0.63255,0.69143,0.76256,0.81124,0.91476,1};
+        else params.tx_profile = {0,0.1001,0.4308,0.5136,0.5401,0.6691,0.814,1};
+        params.rx_profile = kv_store.count("rx_profile") ? profile("rx_profile") : std::vector<double>{0,1};
+        if (kv_store.count("rx2_profile")) params.rx2_profile = profile("rx2_profile");
+        else if (kv_store.count("rx_profile")) params.rx2_profile = params.rx_profile;
+        else params.rx2_profile = {0,0.08710604415210731,0.39985561737222763,0.48050789796775795,0.5238986163799664,0.6845974314133797,0.8387339717329814,1};
+        params.cut_limit = kv_store.count("cut_limit") ? number("cut_limit") : 6.8;
+        if (params.cut_limit <= 0) throw std::invalid_argument("cut_limit must be positive");
 
         params.output_interval      = std::stoi(kv_store["output_interval"]);
 

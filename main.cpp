@@ -1,4 +1,5 @@
 #include <iostream>
+#include <fstream>
 #include <string>
 #include <vector>
 #include <algorithm>
@@ -81,6 +82,7 @@ int main(int argc, char* argv[])
 
         std::string input_file = "ffw2d_input.dat";
         if (argc >= 2) input_file = argv[1];
+        else if (std::ifstream("input_ffw2d.dat")) input_file = "input_ffw2d.dat";
 
         // 所有 rank 读同一文件；Allreduce 保证要么全部成功、要么全部一起退出
         InputParameters params;
@@ -97,6 +99,19 @@ int main(int argc, char* argv[])
             if (!finalized) MPI_Finalize();
 #endif
             return -1;
+        }
+
+        if (rank == 0) {
+            const double ref = params.sweep == 1 ? (params.f_start + params.f_end)/2 : params.freq_hz;
+            cout << "[antenna] input=" << input_file << " mode=" << params.mode
+                 << " antenna_scale_mode=" << params.antenna_scale_mode
+                 << " tx_ratio=" << params.tx_ratio << " rx_ratio=" << params.rx_ratio
+                 << " tx_profile_points=" << params.tx_profile.size()
+                 << " TX_half_angle_deg=" << params.antenna_horn_angle
+                 << " f_ref_Hz=" << ref << " TX_width_m=" << params.tx_width
+                 << " TX_horn_m=" << params.antenna_horn_length
+                 << " RX_width_m=" << params.rx_width
+                 << " RX_horn_m=" << params.antenna_rx_horn_length << endl;
         }
 
         int turb_mode = params.turb_mode;

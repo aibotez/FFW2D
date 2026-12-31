@@ -1,237 +1,291 @@
-#ifndef ANT_GEOMETRY_HPP
-#define ANT_GEOMETRY_HPP
-
-#include <Kokkos_Core.hpp>
+#pragma once
 #include <cmath>
+#include <limits>
 
-// ?? �����ṹ�壺ͳһ�������ߵ�ȫ����ת����
 struct AntennaConfig {
-    double theta;      // ��ת����
-    double cos_t;      // ��ǰ������ң����� GPU ���ظ�����
-    double sin_t;      // ��ǰ�������
-    double center_x;   // ȫ����ת���� X
-    double center_y;   // ȫ����ת���� Y
-	//double join_x;
-    
-    // ���ؼ��γ���
-    double local_src_x;
-	mutable int src_i_inj;
-    double src_j_start;
-    double src_j_end;
-	mutable int local_src_y_up;
-	mutable int local_src_y_down;
-    int wg_width,wall_thickness;
-	double local_wg_back;     
-    double local_wg_front;
-    double local_horn_front; 
-    //double local_wg_back_0;
-	double horn_open;	
-	
-	
-	void update_geometry(double local_src_y_up2, double local_src_y_down2) const {
-        local_src_y_up = local_src_y_up2;
-        local_src_y_down = local_src_y_down2;
+    int src_i_inj,local_src_y_down,local_src_y_up;
+};
+
+#include <algorithm>
+#include <array>
+#include <map>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+// Scheme B: host-side geometry in grid units from the configured physical dimensions.
+namespace scheme_b {
+using Point = std::array<double,2>;
+using Polygon = std::vector<Point>;
+using Index = std::pair<int,int>;
+using Row = std::array<double,5>; // air area, bottom, top, left, right
+using Table = std::map<Index,Row>;
+
+inline Polygon clip(const Polygon& p, int axis, double bound, int sign) {
+    Polygon out;
+    for (size_t k=0; k<p.size(); ++k) {
+        const auto &a=p[k], &b=p[(k+1)%p.size()];
+        double u=(a[axis]-bound)*sign, v=(b[axis]-bound)*sign;
+        if (u>=0) out.push_back(a);
+        if ((u>=0)!=(v>=0))
+            out.push_back({a[0]+(b[0]-a[0])*u/(u-v),a[1]+(b[1]-a[1])*u/(u-v)});
     }
+    return out;
+}
 
-
-    AntennaConfig(double f, double dx, double theta_deg, double cx, double cy,int nx,
-                  double horn_length_cells = 120.0, double horn_angle_deg = 12.0) {
-        double pi = std::acos(-1.0);
-        
-        double c = 3e8;
-        const double lambda = c / f;
-        double W_waveguide_phys = 0.72 * lambda;
-        int W_waveguide_cells = static_cast<int>(std::round(W_waveguide_phys / dx));
-        if (W_waveguide_cells % 2 != 0) {
-            W_waveguide_cells += 1;
+inline void addWall(Table& metal, const Polygon& wall) {
+    auto bounds=[](const Polygon& p,int d) {
+        double lo=p.front()[d],hi=lo;
+        for (auto a:p) { lo=std::min(lo,a[d]); hi=std::max(hi,a[d]); }
+        return std::pair<int,int>{int(std::floor(lo)),int(std::ceil(hi))};
+    };
+    auto [x0,x1]=bounds(wall,0);
+    for(int i=x0;i<x1;++i) {
+        auto q=clip(clip(wall,0,i,1),0,i+1,-1);
+        if(q.empty()) continue;
+        auto [y0,y1]=bounds(q,1);
+        for(int j=y0;j<y1;++j) {
+            auto r=clip(clip(q,1,j,1),1,j+1,-1);
+            Row part{};
+            for(size_t k=0;k<r.size();++k) {
+                const auto &a=r[k], &b=r[(k+1)%r.size()];
+                part[0]+=(a[0]-i)*(b[1]-j)-(a[1]-j)*(b[0]-i);
+                for(int d=0;d<2;++d) for(int h=0;h<2;++h) {
+                    double line=(d?j:i)+h;
+                    if(std::abs(a[d]-line)<1e-10 && std::abs(b[d]-line)<1e-10)
+                        part[(d?1:3)+h]+=std::abs(a[1-d]-b[1-d]);
+                }
+            }
+            part[0]=std::abs(part[0])/2;
+            if(part[0]<1e-13) continue;
+            auto& dst=metal[{i,j}];
+            for(int k=0;k<5;++k) dst[k]+=part[k];
         }
-
-        //int local_horn_front = -1 * static_cast<int>(std::round(lambda * 2 / dx));
-
-        theta = theta_deg * pi / 180.0;
-        cos_t = std::cos(theta);
-        sin_t = std::sin(theta);
-        center_x = cx;
-        center_y = cy;
-		local_src_y_up = 0;
-		local_src_y_down = 0;
-		src_i_inj = 0;
-		double horn_open_theta = horn_angle_deg * pi / 180.0;
-		horn_open = std::sin(horn_open_theta);
-
-    
-        wg_width = W_waveguide_cells;
-        
-        src_j_start = 0.0 - wg_width / 2.0 + 2.0;
-        src_j_end   = 0.0 + wg_width / 2.0 - 2.0;
-		wall_thickness = 3;
-		local_wg_back = 30.0;
-		local_wg_front = 0.0;
-		local_horn_front = -horn_length_cells; 
-		local_src_x = local_wg_back+80;
     }
+}
 
-    // ?? ���ģ���ȫ���������� (i,j) ӳ���δ��ת�ı������� (lx, ly)
-    // ���� KOKKOS_INLINE_FUNCTION ��ǣ��������� GPU (Device) �ڲ���ֱ�ӵ���
-	
-	
-	
-	KOKKOS_INLINE_FUNCTION 
-	void to_local(int i, int j, double& lx, double& ly) const {
-		// 1. ��������ȫ�����ĵ������λ��
-		double dx_rot = static_cast<double>(i) - center_x;
-		double dy_rot = static_cast<double>(j) - center_y;
-		
-		// ?? �ϸ����ӳ����ת (��ȫ����б����Ͷ��ر�׼��ˮƽ/��ֱ��������ϵ)
-		lx =  dx_rot * cos_t - dy_rot * sin_t;
-		ly = dx_rot * sin_t + dy_rot * cos_t;
-	}
-	
-	KOKKOS_INLINE_FUNCTION 
-	void to_global(double lx, double ly, int& i, int& j) const {
-		// ?? �ϸ��������ת (�����ر�׼�� lx, ly ӳ���ȫ����б����)
-		double dx_rot = lx * cos_t + ly * sin_t;
-		double dy_rot = -lx * sin_t + ly * cos_t;
-		
-		// �������ĵ����꣬�ָ���ȫ��������������λ��
-		double i_raw = dx_rot + center_x;
-		double j_raw = dy_rot + center_y;
-		
-		// ?? ����������ʹ�� C++/Kokkos ֧�ֵĿ⺯�� std::round 
-		// �����Զ��������ش��������͸������������룬�����������ξ�ݴ�λ�ͽض�©��
-		i = static_cast<int>(std::round(i_raw));
-		j = static_cast<int>(std::round(j_raw));
-	}
-	
-	
+struct Profile {
+    std::vector<double> y,m;
+    explicit Profile(const std::vector<double>& knots):y(knots),m(y.size()) {
+        std::vector<double> upper(y.size());
+        for(size_t i=1;i+1<y.size();++i) {
+            upper[i]=1/(4-upper[i-1]);
+            m[i]=(6*(y[i+1]-2*y[i]+y[i-1])-m[i-1])*upper[i];
+        }
+        for(size_t i=y.size()-2;i>0;--i) m[i]-=upper[i]*m[i+1];
+    }
+    double operator()(double u) const {
+        double x=u*(y.size()-1);
+        size_t i=std::min(y.size()-2,size_t(x));
+        double b=x-i,a=1-b;
+        return a*y[i]+b*y[i+1]+((a*a*a-a)*m[i]+(b*b*b-b)*m[i+1])/6;
+    }
+};
+
+struct Guide {
+    int cx,cy,port,half,wall,length,lead,bend,flareStep,bendStep;
+    double angle,flare,ratio;
 };
 
 
-
-template <typename ViewType>
-void initialize_tilted_antenna2(ViewType is_metal_h, int nx, int ny, const AntennaConfig& config) {
-	
-	
-	
-}
-
-
-template <typename ViewType>
-void initialize_tilted_antenna(ViewType is_metal_h, int nx, int ny, int npml,const AntennaConfig& config) {
-    double local_wg_back = config.local_wg_back;     
-    double local_wg_front = config.local_wg_front;
-    double local_horn_front = config.local_horn_front; 
-    //double local_wg_back_0 = config.local_wg_back_0;
-	//double horn_open = config.horn_open;
-	
-    int wall_thickness = config.wall_thickness;
-
-    // Ԥ�������б�ǵ�����ֵ�������ڱ�������ϵ����ˮƽ���β���
-    double tan_theta = config.sin_t / config.cos_t; 
-
-    // ?? ���ģ�ͨ�����㷴�㣬��׼ץȡ���ϱڡ��� local_wg_back_0 = 60 ʱ��ȫ�� X ������λ��
-    // ����������̶���ȫ��ֱ����������Ϊ����ͼ�ġ����Դ�ֱ���ǽ��
-    //int end_i = 0, dummy_j = 0;
-    //config.to_global(local_wg_back_0, config.wg_width / 2.0, end_i, dummy_j);
-	
-	int src_i=0,jtm=0;
-	config.to_global(config.local_src_x/config.cos_t , 0, src_i, jtm);
-	config.src_i_inj = src_i;
-    config.src_i_inj = nx-(npml+10);
-
-
-	int ads_jup=0,ads_jdown=10000;
-    for(int i = 0; i < nx; i++) {
-        for(int j = 0; j < ny; j++) {
-            //is_metal_h(i, j) = 0; // Ĭ������
-
-            // 1. �ռ�ħ�����ѵ�ǰ���ͶӰ��������б����ϵ
-            double lx, ly;
-            config.to_local(static_cast<double>(i), static_cast<double>(j), lx, ly);
-
-            // =============================================================
-            // ������һ��lx > 30 ֮�󣺽��봿ˮƽ���߲�������
-            // =============================================================
-            if (lx > local_wg_back) {
-                
-                // ?? ����������ֻ�е�ȫ������ i С������������ֱ�ǽ�ֹ�� end_i ʱ���Ż�ˮƽ�ܱ�
-                //if (i <= end_i) {
-                    double delta_lx = lx - local_wg_back;
-                    double ly_center_offset = delta_lx * tan_theta; // ���μ��β�����
-
-                    // ���㵱ǰλ�ö�Ӧ�Ĳ�����ܱ����ĸ߶�
-                    double current_ly_up = (config.wg_width / 2.0) + ly_center_offset;
-                    double current_ly_down = (-config.wg_width / 2.0) + ly_center_offset;
-					
-                    // ����ˮƽ�ϱ�
-                    if (ly >= current_ly_up && ly < (current_ly_up + wall_thickness)) {
-                        is_metal_h(i, j) = 1;
-						if (i == src_i)
-						{
-							ads_jup = std::max(j, ads_jup);
-						}
-                    }
-                    // ����ˮƽ�±�
-                    if (ly <= current_ly_down && ly > (current_ly_down - wall_thickness)) {
-                        is_metal_h(i, j) = 1;
-						if (i == src_i){
-							ads_jdown = std::min(j, ads_jdown);
-						}
-						
-                    }
-                //}
-            }
-            
-            // =============================================================
-            // ���������lx <= 30 ֮ǰ���ϸ�����ת�������б������������+��б������
-            // =============================================================
-            else {
-                // --- A. ��б����ƽ�б� --- (0 <= lx <= 30)
-                if (lx >= local_wg_front && lx <= local_wg_back) {
-                    if (ly >= (config.wg_width / 2.0) && ly < (config.wg_width / 2.0 + wall_thickness)) {
-                        is_metal_h(i, j) = 1;
-                    }
-                    if (ly <= (-config.wg_width / 2.0) && ly > (-config.wg_width / 2.0 - wall_thickness)) {
-                        is_metal_h(i, j) = 1;
-                    }
+// O polarization: Ez lives on nodes, not the Hz cell centres used by X.
+// Intersect each convex wall strip with both families of Yee grid lines.
+// For each edge store distances to the first PEC hit from either endpoint.
+struct OBoundary {
+    using Edge=std::array<int,3>;  // lower node i,j and direction (0=x, 1=y)
+    std::map<Index,bool> metal;
+    std::map<Edge,std::array<double,2>> distance;
+    void add(const Polygon& wall,int cx,int cy){
+        constexpr double tol=1.e-8;
+        for(int d=0;d<2;++d){
+            int t=1-d;
+            double low=wall[0][t],high=low;
+            for(auto p:wall){low=std::min(low,p[t]);high=std::max(high,p[t]);}
+            for(int k=int(std::ceil(low-tol));k<=std::floor(high+tol);++k){
+                double lo=1.e30,hi=-lo;
+                auto hit=[&](double x){lo=std::min(lo,x);hi=std::max(hi,x);};
+                for(size_t n=0;n<wall.size();++n){
+                    auto p=wall[n],q=wall[(n+1)%wall.size()];
+                    if(std::abs(p[t]-k)<=tol)hit(p[d]);
+                    if((p[t]-k)*(q[t]-k)<0)
+                        hit(p[d]+(k-p[t])*(q[d]-p[d])/(q[t]-p[t]));
                 }
-                
-                // --- B. ����������б�ſ���� --- (-35 <= lx < 0)
-				double horn_limit_up  = local_horn_front; 
-				double horn_limit_down = local_horn_front; // ?? ���Ĳ��������������ڱ������������ǰ�� 12 �����񣬲��뱻��תѹ���ĳ���
-
-				// 1. ����������
-				if (lx >= horn_limit_up && lx < local_wg_front) {
-					
-					double dx_horn = local_wg_front - lx; 
-					double half_span = config.wg_width / 2.0 + dx_horn * config.horn_open; 
-					
-					if (ly >= half_span && ly < (half_span + wall_thickness)) {
-						is_metal_h(i, j) = 1;
-					}
-				}
-
-				// 2. ���������ȣ����������ø�Զ���Ӷ���ȫ���������������ȵȳ����ȽǶȣ�
-				if (lx >= horn_limit_down && lx < local_wg_front) {
-					double dx_horn = local_wg_front - lx; 
-					double half_span = config.wg_width / 2.0 + dx_horn * config.horn_open; 
-					
-					if (ly <= -half_span && ly > (-half_span - wall_thickness)) {
-						is_metal_h(i, j) = 1;
-					}
-				}
+                if(hi<lo)continue;
+                auto node=[&](int x){return Index{cx+(d?k:x),cy+(d?x:k)};};
+                for(int x=int(std::ceil(lo-tol));x<=std::floor(hi+tol);++x)
+                    metal[node(x)]=true;
+                for(int x=int(std::floor(lo));x<hi;++x){
+                    auto [i,j]=node(x);
+                    auto& dist=distance.try_emplace(Edge{i,j,d},std::array<double,2>{1,1}).first->second;
+                    dist[0]=std::min(dist[0],std::max(0.,lo-x));
+                    dist[1]=std::min(dist[1],std::max(0.,x+1-hi));
+                }
             }
-
         }
     }
-	
-	
-	
-	config.local_src_y_down  = ads_jdown;
-	config.local_src_y_up=ads_jup;
+    template<class Mask> std::map<Index,std::array<float,2>> finish(
+        Mask& mask,int nx,int ny,double limit) {
+        for(auto& e:metal){
+            auto [i,j]=e.first;
+            if(i>=0&&i<nx&&j>=0&&j<ny)mask(i,j)=1;
+        }
+        // A sub-grid metal tip may cross an edge with both nodes outside.
+        // Close it at the nearer endpoint; never connect air across metal.
+        for(auto& [edge,dist]:distance){
+            auto [i,j,d]=edge;
+            int u=i+1-d,v=j+d;
+            if(i<0||j<0||u>=nx||v>=ny||mask(i,j)||mask(u,v))continue;
+            if(dist[0]<dist[1])mask(i,j)=1;else mask(u,v)=1;
+        }
+        std::map<Index,double> excess;
+        std::map<Edge,double> extra;
+        for(auto& [edge,dist]:distance){
+            auto [i,j,d]=edge;
+            int u=i+1-d,v=j+d;
+            if(i<0||j<0||u>=nx||v>=ny||bool(mask(i,j))==bool(mask(u,v)))continue;
+            double delta=1/std::max(1.e-8,dist[mask(i,j)?1:0])-1;
+            if(delta<=1.e-8)continue;
+            extra[edge]=delta;
+            excess[mask(i,j)?Index{u,v}:Index{i,j}]+=delta;
+        }
+        std::map<Index,std::array<float,2>> result;
+        // Bound the diagonal of the vacuum Ez stencil. Keep air-air
+        // couplings unmodified and limit only the PEC-facing gradients.
+        const double budget=std::clamp(limit,4.,7.9)-4.;
+        for(auto& [edge,delta]:extra){
+            auto [i,j,d]=edge;
+            double sum=excess.at(mask(i,j)?Index{i+1-d,j+d}:Index{i,j});
+            auto& w=result.try_emplace(Index{i,j},std::array<float,2>{1,1}).first->second;
+            w[d]=float(1+delta*std::min(1.,budget/sum));
+        }
+        return result;
+    }
+};
+
+inline Table generate(const Guide& g,int nx,int& center,const Profile* profile,OBoundary* ob=nullptr) {
+    const double pi=std::acos(-1.),theta=g.angle*(pi/180);
+    const double c=std::cos(theta),s=std::sin(theta),m=std::tan(theta);
+    const double lead=g.lead;
+    double L=g.bend;
+    double shift=m*(lead+L/2);
+    if(std::abs(shift)>std::numeric_limits<int>::max()/2) throw std::runtime_error("Guide displacement out of range");
+    const int drop=int(std::round(shift));
+    // Snap the port to a Yee row. At small angles use a smooth residual
+    // displacement instead of collapsing the length of the bend.
+    if(drop && 2*(drop/m-lead)>=g.bend/2.) L=2*(drop/m-lead);
+    double residual=drop-m*(lead+L/2);
+    center=g.cy-drop;
+    if(2*lead+L+1>=g.port-g.cx) throw std::runtime_error("No straight guide before port: check R, bend and offset");
+    Table metal;
+    for(int sign:{-1,1}) {
+        auto flare=[&](double x,double thickness)->Point {
+            double u=x/g.length;
+            double y=sign*(g.half+g.length*std::sin(g.flare*pi/180)*(profile?(*profile)(u):u)+thickness);
+            return {-x*c+y*s,x*s+y*c};
+        };
+        auto bend=[&](double x,double thickness)->Point {
+            double u=std::clamp((x-lead)/L,0.,1.);
+            double dy=-m*(1+std::cos(pi*u))/2-residual*6*u*(1-u)/L;
+            double y=-m*(std::min(x,lead)+L*(u+std::sin(pi*u)/pi)/2)-residual*u*u*(3-2*u);
+            double q=std::min({1.,x/lead,std::max(0.,(2*lead+L-x)/lead)});
+            double h=g.half-g.half*(1-g.ratio)/2*(1-std::cos(pi*q));
+            double v=sign*(h+thickness)/std::hypot(1.,dy);
+            return {x-dy*v,y+v};
+        };
+        auto strip=[&](auto edge,int a,int b) {
+            Polygon wall{edge(a,0),edge(b,0),edge(b,g.wall),edge(a,g.wall)};
+            addWall(metal,wall);
+            if(ob)ob->add(wall,g.cx,g.cy);
+        };
+        for(int x=0;x<g.length;x+=g.flareStep) strip(flare,x,std::min(x+g.flareStep,g.length));
+        int end=int(std::ceil(2*lead+L)),last=0;
+        for(int x=g.bendStep;x<end;x+=g.bendStep) { strip(bend,last,x); last=x; }
+        strip(bend,last,end+1);
+        strip(bend,end+1,nx-g.cx);
+    }
+    const int cx=g.cx,cy=g.cy;
+    Table air;
+    const Row open{1,1,1,1,1};
+    for(auto& [index,row]:metal) {
+        for(auto& x:row) {
+            x=1-x;
+            if(!(x>=-1e-8 && x<=1+1e-8)) throw std::runtime_error("TX wall overlap");
+            x=x<1e-9?0:(x>1-1e-9?1:x);
+        }
+        if(row!=open) air[{cx+index.first,cy+index.second}]=row;
+    }
+    // The air cell across an exactly grid-aligned lip needs the same open length.
+    const int neighbors[4][4]={{1,0,4,3},{-1,0,3,4},{0,1,2,1},{0,-1,1,2}};
+    for(auto& [index,row]:air) {
+        if(!row[0]) continue;
+        for(auto& [di,dj,k,h]:neighbors) {
+            Index key{index.first+di,index.second+dj};
+            if(key.first>=nx) continue;
+            auto it=air.find(key);
+            if(it==air.end() && row[k]==1) continue;
+            auto& other=air.try_emplace(key,open).first->second;
+            if(other[0] && std::abs(row[k]-other[h])>1e-9)
+                row[k]=other[h]=std::min(row[k],other[h]);
+        }
+    }
+    return air;
 }
 
+// Closed-form clipping for a straight linear receive horn. Preserve the
+// original nodal current mask, distinct from the cell-centred magnetic mask.
+inline Table straightReceiver(const Guide& g,int nx,int ny,int pml,double physicalCells,Table& nodes) {
+        const int cx=g.cx,cy=g.cy;
+        struct Cell{double v=1,b=1,t=1,l=1,r=1;};
+        auto pos=[](double a){return a>0?a:0.;};
+        auto edge=[](double a){return std::min(1.,std::max(0.,a));};
+        double slope=std::sin(g.flare*std::acos(-1.)/180);
+        auto area=[&](double a){return (pos(a)*pos(a)-pos(a-slope)*pos(a-slope)
+                -pos(a-1)*pos(a-1)+pos(a-1-slope)*pos(a-1-slope))/(2*slope);};
 
+        int radius=g.half+g.wall+int(std::ceil(g.length*slope))+2;
+        if(cx-g.length-1<pml || cy-radius<pml || cy+radius>=ny-pml)
+            throw std::runtime_error("Receive aperture outside interior");
+        Table rows;
+        std::map<Index,Cell> cells;
+        auto at=[&](int i,int j)->Cell&{return cells[{i,j}];};
+        for(int i=cx-g.length;i<nx;++i) {
+            int extent=i>=cx?g.half+g.wall:radius;
+            double span=g.half+std::max(0,cx-i)*slope;
+            for(int j=cy-extent;j<=cy+extent;++j) {
+                int d=std::abs(j-cy);
+                if(cx-i<=physicalCells && d>=span+1 && d<span+g.wall) nodes[{i,j}]={};
+                double y=std::abs(j+.5-cy)-.5;
+                if(i>=cx) {
+                    if(y>=g.half && y<g.half+g.wall) {
+                        rows[{i,j}]={};
+                        if(i==cx) at(i,j)={0,0,0,0,0};
+                    }
+                    continue;
+                }
+                double a=span-y;
+                if(a+g.wall<=0 || a>=1+slope) continue;
+                auto& c=at(i,j);
+                if(slope==0) { c={0,0,0,0,0}; continue; }
+                if(a+g.wall>=1+slope && a<=0)c={0,0,0,0,0};
+                else{
+                        bool inner=a>0;
+                        double z=inner?a:a+g.wall;
+                        c={area(z),edge(z/slope),edge((z-1)/slope),edge(z),edge(z-slope)};
+                        if(!inner)c={1-c.v,1-c.b,1-c.t,1-c.l,1-c.r};
+                        if(j<cy)std::swap(c.b,c.t);
+                }
+                if(c.v<1e-10)c={0,0,0,0,0};
 
-
-#endif // GEOMETRY_HPP
+            }
+        }
+        for(int i=cx-g.length-1;i<cx;++i)for(int j=cy-radius;j<cy+radius;++j){
+            Cell c=at(i,j);
+            if(c.v==0){rows[{i,j}]={};continue;}
+            c.b=std::min(c.b,at(i,j-1).t); c.t=std::min(c.t,at(i,j+1).b);
+            c.l=std::min(c.l,at(i-1,j).r); c.r=std::min(c.r,at(i+1,j).l);
+            if(c.v!=1 || c.b!=1 || c.t!=1 || c.l!=1 || c.r!=1)
+                rows[{i,j}]={c.v,c.b,c.t,c.l,c.r};
+        }
+        return rows;
+}
+} // namespace scheme_b

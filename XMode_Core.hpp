@@ -15,6 +15,7 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
                           int receive_ants_num,               
                           Kokkos::View<Real_big**> ne_2d, 
                           Kokkos::View<int**> is_metal,
+                          Kokkos::View<float*[4]> cut,
                           Kokkos::View<int**> receive_idx,
                           Kokkos::View<int*> src_i_rece,
                           Kokkos::View<Real**> receive_ez_record, // Ez [num_ants, nsteps]
@@ -267,7 +268,7 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
         KOKKOS_LAMBDA(const int i, const int j) {
 					
 
-            if (is_metal(i, j) == 1 || is_metal(i + 1, j) == 1 || is_metal(i, j + 1) == 1 || is_metal(i + 1, j + 1) == 1) {
+            if(is_metal(i,j)&1){
                 hz(i, j) = 0.0;
             } else {
 
@@ -279,6 +280,9 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
                 Real_big ey_ij  = static_cast<Real_big>(ey(i, j));
                 
                 Real_big curl_E = (ex_ij1 - ex_ij) / dy - (ey_i1j - ey_ij) / dx;
+                const int k=is_metal(i,j)>>4;
+                if(k)curl_E=(cut(k,1)*ex_ij1-cut(k,0)*ex_ij)/dy
+                           -(cut(k,3)*ey_i1j-cut(k,2)*ey_ij)/dx;
                 Real_big hz_old = static_cast<Real_big>(hz(i, j));
                 
                 Real_big new_hz=hz_old+(dt/mu0)*curl_E;
@@ -345,42 +349,12 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
     Kokkos::parallel_for("Apply_Antenna_PEC", 
         Kokkos::MDRangePolicy<Kokkos::Rank<2>>({1, 1}, {nx-1, ny-1}),
         KOKKOS_LAMBDA(const int i, const int j) {
-            if (is_metal(i, j) == 1) {
-                ex(i, j) = 0.0;
-                ey(i, j) = 0.0;
-                jx(i, j) = 0.0;
-                jy(i, j) = 0.0;
-                hz(i, j) = 0.0;
-
-
-            }
-
-            if (is_metal(i, j) == 0 & is_metal(i, j - 1) == 1) {
-                    //ex(i, j) = 0.0;
-            }
-
-                // Ey 位于左右两个 cell 之间
-            if (is_metal(i, j) == 0 & is_metal(i, j+1) == 1) {
-                //ex(i, j) = 0.0;
-            }
-
-
-
-        }
-    );
-	 
-
-
-
-
- 
-
-	 
-	 
-
-	
-	//receive sigs
-	Kokkos::parallel_for("Receive", Kokkos::RangePolicy<int>(0, receive_ants_num), 
+            int m=is_metal(i,j);
+            if(m&2)ex(i,j)=0.0;
+            if(m&4)ey(i,j)=0.0;
+            if(m&8){jx(i,j)=0.0;jy(i,j)=0.0;if(m&1)hz(i,j)=0.0;}
+        });
+    Kokkos::parallel_for("Receive", Kokkos::RangePolicy<int>(0, receive_ants_num), 
         KOKKOS_LAMBDA(const int numi) {
             int stj1 = receive_idx(numi, 0);
             int stj2 = receive_idx(numi, 1);
