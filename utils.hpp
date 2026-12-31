@@ -415,6 +415,8 @@ struct InputParameters {
     double antenna_launch_angle;
     double antenna_horn_length;
     double antenna_horn_angle;
+    double antenna_rx_horn_length{};
+    double antenna_rx_horn_angle{};
     //double antenna_waist;
 
     int rx_num;
@@ -624,11 +626,10 @@ bool read_input_file(const std::string& filename, InputParameters& params) {
                 throw std::invalid_argument(std::string("Invalid antenna length: ") + key);
             return metres;
         };
-        // One geometry for every port. Legacy RX geometry keys never override TX.
-        for (const char* key : {"antenna_rx_horn_length","antenna_rx_horn_angle",
-                                "rx_width","rx_wall","rx_offset","rx_ratio","rx_profile","rx2_profile"}) {
+        // Only guide dimensions, bend taper and normalized profile are shared.
+        for (const char* key : {"rx_width","rx_wall","rx_offset","rx_ratio","rx_profile","rx2_profile"}) {
             if (kv_store.count(key))
-                std::cerr << "[antenna] Ignoring " << key << " (all ports use TX geometry)" << std::endl;
+                std::cerr << "[antenna] Ignoring " << key << " (shared guide and profile)" << std::endl;
         }
         params.antenna_horn_angle = number("antenna_horn_angle");
 
@@ -643,7 +644,15 @@ bool read_input_file(const std::string& filename, InputParameters& params) {
             params.antenna_rx_angle.size() < size_t(params.rx_num))
             throw std::invalid_argument("Supply R, Z and angle for each RX");
 
-        params.antenna_horn_length = length_m("antenna_horn_length", horn_unit);
+        auto horn_length_m = [&](const char* key) {
+            const double value = number(key);
+            return value <= 0 ? 120.0 * lambda_ref / params.xy_div : value * horn_unit;
+        };
+        params.antenna_horn_length = horn_length_m("antenna_horn_length");
+        if (params.rx_num > 0) {
+            params.antenna_rx_horn_length = horn_length_m("antenna_rx_horn_length");
+            params.antenna_rx_horn_angle = number("antenna_rx_horn_angle");
+        }
         auto check_position = [&](double r,double z,double tilt) {
             if (!(r>=params.R_min && r<params.R_max && z>=params.Z_min &&
                   z<params.Z_max && std::abs(tilt)<90))

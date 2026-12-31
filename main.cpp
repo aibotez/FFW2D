@@ -105,13 +105,14 @@ int main(int argc, char* argv[])
             const double ref = params.sweep == 1 ? (params.f_start + params.f_end)/2 : params.freq_hz;
             cout << "[antenna] input=" << input_file << " mode=" << params.mode
                  << " antenna_scale_mode=" << params.antenna_scale_mode
-                 << " geometry=shared_TX tx_ratio=" << params.tx_ratio << " rx_ratio=" << params.tx_ratio
+                 << " geometry=independent_horns tx_ratio=" << params.tx_ratio << " rx_ratio=" << params.tx_ratio
                  << " tx_profile_points=" << params.tx_profile.size()
                  << " TX_half_angle_deg=" << params.antenna_horn_angle
                  << " f_ref_Hz=" << ref << " TX_width_m=" << params.tx_width
                  << " TX_horn_m=" << params.antenna_horn_length
                  << " RX_width_m=" << params.tx_width
-                 << " RX_horn_m=" << params.antenna_horn_length << endl;
+                 << " RX_horn_m=" << params.antenna_rx_horn_length
+                 << " RX_half_angle_deg=" << params.antenna_rx_horn_angle << endl;
         }
 
         int turb_mode = params.turb_mode;

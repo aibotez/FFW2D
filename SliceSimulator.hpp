@@ -416,12 +416,13 @@ public:
             double Z=tx?p.antenna_launch_Z:p.antenna_rx_Z[a];
             if(R<Rmin || R>=Rmax || Z<Zmin || Z>=Zmax)
                 throw std::runtime_error("Antenna position outside domain");
+            const double horn_length = tx ? p.antenna_horn_length : p.antenna_rx_horn_length;
             scheme_b::Guide g{int(nx*(R-Rmin)/(Rmax-Rmin)),int(ny*(Z-Zmin)/(Zmax-Zmin)),
                 nx-npml-p.tx_offset,cells(p.tx_width/2),
-                cells(p.tx_wall),cells(p.antenna_horn_length),
+                cells(p.tx_wall),cells(horn_length),
                 cells(p.bend_lead),cells(p.bend_length),p.flare_step,p.bend_step,
                 tx?p.antenna_launch_angle:p.antenna_rx_angle[a],
-                p.antenna_horn_angle,p.tx_ratio};
+                tx?p.antenna_horn_angle:p.antenna_rx_horn_angle,p.tx_ratio};
             if(std::abs(g.angle)>=90 || g.flare<0 || g.flare>=90 || g.port<=g.cx ||
                g.cx<=npml || g.half*g.ratio<1 || g.flareStep>nx || g.bendStep>nx ||
                margin>g.wall)
@@ -429,7 +430,7 @@ public:
             int center=g.cy;
             bool straight=p.mode=="X" && g.angle==0 && g.ratio==1 && shape.y.size()==2;
             scheme_b::Table nodes;
-            auto rows=straight?scheme_b::straightReceiver(g,nx,ny,npml,p.antenna_horn_length/dx,nodes):
+            auto rows=straight?scheme_b::straightReceiver(g,nx,ny,npml,horn_length/dx,nodes):
                 scheme_b::generate(g,nx,center,shape.y.size()==2?nullptr:&shape,p.mode=="O"?&ob:nullptr);
             for(const auto& [index,row]:rows){
                 auto [i,j]=index;
@@ -457,7 +458,7 @@ public:
             }
             cout<<(tx?"TX":"RX")<<" id="<<a<<" R="<<R<<" Z="<<Z<<" angle="<<g.angle
                 <<" throat="<<g.cx<<","<<g.cy<<" feed="<<g.port<<","<<center
-                <<" width="<<2*g.half<<" wall="<<g.wall<<" horn="<<g.length<<endl;
+                <<" width="<<2*g.half<<" wall="<<g.wall<<" horn="<<g.length<<" half_angle_deg="<<g.flare<<endl;
         }
         Kokkos::deep_copy(receive_idx,receive_idx_h);
         Kokkos::deep_copy(src_i_rece,src_i_rece_h);
