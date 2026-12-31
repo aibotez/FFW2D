@@ -162,10 +162,10 @@ slice_file_dt = 3.7037e-06
 # -----------------------------------------------------------------------------
 # Mode 0: all physical lengths in metres.
 # Mode 1: guide widths, walls, bends and rx_margin in wavelengths, horns in metres.
-# Mode 2: same as 1, with both horn lengths in wavelengths too.
+# Mode 2: same as 1, with the shared horn length in wavelengths too.
 # Reference frequency: freq_hz or sweep midpoint. R,Z in metres, angles in degrees.
 # Mode 0 requires explicit guide dimensions and receiver margin in metres.
-# Modes 1/2 use automatic guide dimensions and mode-specific TX defaults.
+# Modes 1/2 use automatic guide dimensions and shared TX defaults.
 antenna_scale_mode = 1
 
 antenna_launch_R = 2.545
@@ -176,9 +176,13 @@ antenna_launch_angle = 10.9
   #Launcher tilt angle (deg): 0 = horizontal pointing left, positive = upward,
   #negative = downward.
 antenna_horn_length = 0.1
-  #TX throat-to-mouth length, in wavelengths for mode 2.
 antenna_horn_angle = 5.39
-  #Launcher horn half-flare angle (deg). Independent of automatic profile selection.
+# Shared length in m (wavelengths in mode 2), half-angle in degrees.
+# Omit tx_ratio and tx_profile to use the original TX defaults for each mode.
+# X defaults: tx_ratio = 0.725
+# tx_profile = [0,0.1001,0.4308,0.5136,0.5401,0.6691,0.814,1]
+# TX and all RX use antenna_horn_length, antenna_horn_angle,
+# tx_width, tx_wall, tx_offset, tx_ratio and tx_profile. Only RX uses rx_margin.
 # -----------------------------------------------------------------------------
 
 
@@ -191,10 +195,6 @@ antenna_horn_angle = 5.39
 rx_num = 2
   #Number of receiving antennas. Only the first rx_num entries of the
   #antenna_rx_* lists below are used.
-antenna_rx_horn_length = 0.1
-  #RX throat-to-mouth length, in wavelengths for mode 2.
-antenna_rx_horn_angle = 6
-  #Receiver horn half-flare angle (deg).
 antenna_rx_R = [2.615,2.615]
   #R positions of the receiver centers (m), one entry per antenna.
 antenna_rx_Z = [-0.124,-0.252]

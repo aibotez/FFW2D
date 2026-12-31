@@ -402,13 +402,13 @@ public:
         }
         std::vector<std::array<float,4>> weights(1);
         scheme_b::OBoundary ob;
-        const scheme_b::Profile profile(p.tx_profile),rxprofile(p.rx_profile),rx2profile(p.rx2_profile);
+        const scheme_b::Profile shape(p.tx_profile);
         auto cells=[&](double length){
             if(!(length>=dx/2 && length<=std::max(nx,ny)*dx))
                 throw std::runtime_error("Antenna dimension outside grid or unresolved");
             return int(std::lround(length/dx));
         };
-        if(p.rx_margin>p.rx_wall) throw std::runtime_error("RX averaging margin exceeds wall");
+        if(p.rx_margin>p.tx_wall) throw std::runtime_error("RX averaging margin exceeds wall");
         int margin=int(std::lround(p.rx_margin/dx));
         for(int a=-1;a<receive_ants_num;++a){
             bool tx=a<0;
@@ -417,20 +417,19 @@ public:
             if(R<Rmin || R>=Rmax || Z<Zmin || Z>=Zmax)
                 throw std::runtime_error("Antenna position outside domain");
             scheme_b::Guide g{int(nx*(R-Rmin)/(Rmax-Rmin)),int(ny*(Z-Zmin)/(Zmax-Zmin)),
-                nx-npml-(tx?p.tx_offset:p.rx_offset),cells((tx?p.tx_width:p.rx_width)/2),
-                cells(tx?p.tx_wall:p.rx_wall),cells(tx?p.antenna_horn_length:p.antenna_rx_horn_length),
+                nx-npml-p.tx_offset,cells(p.tx_width/2),
+                cells(p.tx_wall),cells(p.antenna_horn_length),
                 cells(p.bend_lead),cells(p.bend_length),p.flare_step,p.bend_step,
                 tx?p.antenna_launch_angle:p.antenna_rx_angle[a],
-                tx?p.antenna_horn_angle:p.antenna_rx_horn_angle,tx?p.tx_ratio:p.rx_ratio};
+                p.antenna_horn_angle,p.tx_ratio};
             if(std::abs(g.angle)>=90 || g.flare<0 || g.flare>=90 || g.port<=g.cx ||
                g.cx<=npml || g.half*g.ratio<1 || g.flareStep>nx || g.bendStep>nx ||
-               (!tx && margin>g.wall))
+               margin>g.wall)
                 throw std::runtime_error("Invalid angle, opening, port or discretization");
             int center=g.cy;
-            const auto& shape = tx ? profile : (a==1 ? rx2profile : rxprofile);
-            bool straight=p.mode=="X" && !tx && g.angle==0 && g.ratio==1 && shape.y.size()==2;
+            bool straight=p.mode=="X" && g.angle==0 && g.ratio==1 && shape.y.size()==2;
             scheme_b::Table nodes;
-            auto rows=straight?scheme_b::straightReceiver(g,nx,ny,npml,p.antenna_rx_horn_length/dx,nodes):
+            auto rows=straight?scheme_b::straightReceiver(g,nx,ny,npml,p.antenna_horn_length/dx,nodes):
                 scheme_b::generate(g,nx,center,shape.y.size()==2?nullptr:&shape,p.mode=="O"?&ob:nullptr);
             for(const auto& [index,row]:rows){
                 auto [i,j]=index;
@@ -624,7 +623,7 @@ public:
         save_grfile[6] = f_end; save_grfile[7] = T_sweep;
 
 
-        DataSaver::save_1d("gr.dat", save_grfile);
+        
 
 
 
@@ -740,7 +739,7 @@ public:
         for (int n = 0; n < total_slices_; n++){
             time_slice[n] = delta_t_slice * n;
         }
-        DataSaver::save_1d("time_slice.dat", time_slice);
+        
 
 
 
@@ -798,6 +797,14 @@ public:
                 DataSaver::save_2d("ne_2d.dat", ne_2d_host);
                 DataSaver::save_2d("ne_2d_0.dat", ne_base_2d_host);
             }
+            
+            
+            DataSaver::save_1d("time_slice.dat", time_slice);
+            DataSaver::save_1d("gr.dat", save_grfile);
+            
+            
+            
+            
 
 
 

@@ -406,17 +406,15 @@ struct InputParameters {
 
     int antenna_scale_mode = 1;
     double cut_limit{};
-    double tx_width{}, rx_width{}, tx_wall{}, rx_wall{}, bend_lead{}, bend_length{};
-    double tx_ratio{}, rx_ratio{}, rx_margin{};
-    int tx_offset{}, rx_offset{}, flare_step{}, bend_step{};
-    std::vector<double> tx_profile, rx_profile, rx2_profile;
+    double tx_width{}, tx_wall{}, bend_lead{}, bend_length{};
+    double tx_ratio{}, rx_margin{};
+    int tx_offset{}, flare_step{}, bend_step{};
+    std::vector<double> tx_profile;
     double antenna_launch_R;
     double antenna_launch_Z;
     double antenna_launch_angle;
     double antenna_horn_length;
     double antenna_horn_angle;
-    double antenna_rx_horn_length;
-    double antenna_rx_horn_angle;
     //double antenna_waist;
 
     int rx_num;
@@ -626,10 +624,13 @@ bool read_input_file(const std::string& filename, InputParameters& params) {
                 throw std::invalid_argument(std::string("Invalid antenna length: ") + key);
             return metres;
         };
-        auto horn_ang_it = kv_store.find("antenna_horn_angle");
-        params.antenna_horn_angle = (horn_ang_it == kv_store.end()) ? 12.0 : std::stod(horn_ang_it->second);
-        auto rx_horn_ang_it = kv_store.find("antenna_rx_horn_angle");
-        params.antenna_rx_horn_angle = (rx_horn_ang_it == kv_store.end()) ? 12.0 : std::stod(rx_horn_ang_it->second);
+        // One geometry for every port. Legacy RX geometry keys never override TX.
+        for (const char* key : {"antenna_rx_horn_length","antenna_rx_horn_angle",
+                                "rx_width","rx_wall","rx_offset","rx_ratio","rx_profile","rx2_profile"}) {
+            if (kv_store.count(key))
+                std::cerr << "[antenna] Ignoring " << key << " (all ports use TX geometry)" << std::endl;
+        }
+        params.antenna_horn_angle = number("antenna_horn_angle");
 
 		params.antenna_rx_R = parse_double_array(kv_store["antenna_rx_R"]);
         params.antenna_rx_Z = parse_double_array(kv_store["antenna_rx_Z"]);
@@ -643,8 +644,6 @@ bool read_input_file(const std::string& filename, InputParameters& params) {
             throw std::invalid_argument("Supply R, Z and angle for each RX");
 
         params.antenna_horn_length = length_m("antenna_horn_length", horn_unit);
-        params.antenna_rx_horn_length = params.rx_num || kv_store.count("antenna_rx_horn_length")
-            ? length_m("antenna_rx_horn_length", horn_unit) : -1.0;
         auto check_position = [&](double r,double z,double tilt) {
             if (!(r>=params.R_min && r<params.R_max && z>=params.Z_min &&
                   z<params.Z_max && std::abs(tilt)<90))
@@ -661,24 +660,20 @@ bool read_input_file(const std::string& filename, InputParameters& params) {
             return wavelengths * lambda_ref;
         };
         params.tx_width = guide_length("tx_width", 0.6);
-        params.rx_width = guide_length("rx_width", 0.6);
         params.tx_wall = guide_length("tx_wall", 0.2);
-        params.rx_wall = guide_length("rx_wall", 0.2);
         params.bend_lead = guide_length("bend_lead", 2.7);
         params.bend_length = guide_length("bend_length", 9.75);
         params.rx_margin = params.antenna_scale_mode == 0 || kv_store.count("rx_margin")
-            ? number("rx_margin") * guide_unit : std::min(0.15 * lambda_ref, params.rx_wall);
+            ? number("rx_margin") * guide_unit : std::min(0.15 * lambda_ref, params.tx_wall);
         // O uses an equal-width guide. A 0.725 taper on 0.6 lambda is below cutoff.
         const bool o_mode = params.mode == "O";
         params.tx_ratio = kv_store.count("tx_ratio") ? number("tx_ratio") : (o_mode ? 1.0 : 0.725);
-        params.rx_ratio = kv_store.count("rx_ratio") ? number("rx_ratio") : 1.0;
         params.tx_offset = kv_store.count("tx_offset") ? integer("tx_offset") : 10;
-        params.rx_offset = kv_store.count("rx_offset") ? integer("rx_offset") : 10;
         params.flare_step = kv_store.count("flare_step") ? integer("flare_step") : 3;
         params.bend_step = kv_store.count("bend_step") ? integer("bend_step") : 2;
-        if (params.tx_ratio<=0 || params.tx_ratio>1 || params.rx_ratio<=0 || params.rx_ratio>1 ||
-            params.rx_margin<0 || params.rx_margin>params.rx_wall ||
-            !params.tx_offset || !params.rx_offset || !params.flare_step || !params.bend_step)
+        if (params.tx_ratio<=0 || params.tx_ratio>1 ||
+            params.rx_margin<0 || params.rx_margin>params.tx_wall ||
+            !params.tx_offset || !params.flare_step || !params.bend_step)
             throw std::invalid_argument("Invalid guide, margin, port, segment step or horn length");
         auto profile = [&](const char* key) {
             std::string text = required(key);
@@ -702,10 +697,6 @@ bool read_input_file(const std::string& filename, InputParameters& params) {
         if (kv_store.count("tx_profile")) params.tx_profile = profile("tx_profile");
         else if (o_mode) params.tx_profile = {0,0.08142,0.17769,0.22621,0.30479,0.31742,0.38224,0.45018,0.57637,0.63255,0.69143,0.76256,0.81124,0.91476,1};
         else params.tx_profile = {0,0.1001,0.4308,0.5136,0.5401,0.6691,0.814,1};
-        params.rx_profile = kv_store.count("rx_profile") ? profile("rx_profile") : std::vector<double>{0,1};
-        if (kv_store.count("rx2_profile")) params.rx2_profile = profile("rx2_profile");
-        else if (kv_store.count("rx_profile")) params.rx2_profile = params.rx_profile;
-        else params.rx2_profile = {0,0.08710604415210731,0.39985561737222763,0.48050789796775795,0.5238986163799664,0.6845974314133797,0.8387339717329814,1};
         params.cut_limit = kv_store.count("cut_limit") ? number("cut_limit") : 6.8;
         if (params.cut_limit <= 0) throw std::invalid_argument("cut_limit must be positive");
 

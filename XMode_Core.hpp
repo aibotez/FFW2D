@@ -1,6 +1,7 @@
 #pragma once
 #include <Kokkos_Core.hpp>
 #include <cmath>
+#include <utility>
 #include "FDTD_Config.hpp"
 // #include <Kokkos_Half.hpp>
 
@@ -29,8 +30,8 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
 						  Real coeff_EH,
 						  
 						Kokkos::View<Real**> ex,
-						Kokkos::View<Real**> jx,
-						Kokkos::View<Real**> jy,
+						Kokkos::View<Real**>& jx,
+						Kokkos::View<Real**>& jy,
 						Kokkos::View<Real**> hz,
 						Kokkos::View<Real_big*> gi2,
 						Kokkos::View<Real_big*> gi3,
@@ -42,8 +43,8 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
 						Kokkos::View<Real_big*> fj1,
 						Kokkos::View<Real_big*> fj2,
 						Kokkos::View<Real_big*> fj3,
-                        Kokkos::View<Real**> jx_next,
-                        Kokkos::View<Real**> jy_next,
+                        Kokkos::View<Real**>& jx_next,
+                        Kokkos::View<Real**>& jy_next,
                         Kokkos::View<Real_big**> split_x,
                         Kokkos::View<Real_big**> split_y
 
@@ -257,8 +258,8 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
 
 
 
-    Kokkos::deep_copy(jx, jx_next);
-    Kokkos::deep_copy(jy, jy_next);
+    std::swap(jx, jx_next);
+    std::swap(jy, jy_next);
 
 
 

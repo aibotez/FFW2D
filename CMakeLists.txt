@@ -106,6 +106,15 @@ target_include_directories(ffw2d PRIVATE ${HDF5_INCLUDE_DIR})
 target_link_libraries(ffw2d PRIVATE ${HDF5_LINK_LIBS})
 target_link_libraries(ffw2d PRIVATE MPI::MPI_CXX)
 
+if(USE_GPU)
+    target_compile_definitions(ffw2d PRIVATE USE_GPU)
+endif()
+
+if(USE_MPI)
+    target_compile_definitions(ffw2d PRIVATE USE_MPI)
+endif()
+
+
 if(NOT USE_GPU)
     if(CMAKE_SYSTEM_NAME MATCHES "Linux")
         target_link_libraries(ffw2d PRIVATE m dl)

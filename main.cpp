@@ -105,13 +105,13 @@ int main(int argc, char* argv[])
             const double ref = params.sweep == 1 ? (params.f_start + params.f_end)/2 : params.freq_hz;
             cout << "[antenna] input=" << input_file << " mode=" << params.mode
                  << " antenna_scale_mode=" << params.antenna_scale_mode
-                 << " tx_ratio=" << params.tx_ratio << " rx_ratio=" << params.rx_ratio
+                 << " geometry=shared_TX tx_ratio=" << params.tx_ratio << " rx_ratio=" << params.tx_ratio
                  << " tx_profile_points=" << params.tx_profile.size()
                  << " TX_half_angle_deg=" << params.antenna_horn_angle
                  << " f_ref_Hz=" << ref << " TX_width_m=" << params.tx_width
                  << " TX_horn_m=" << params.antenna_horn_length
-                 << " RX_width_m=" << params.rx_width
-                 << " RX_horn_m=" << params.antenna_rx_horn_length << endl;
+                 << " RX_width_m=" << params.tx_width
+                 << " RX_horn_m=" << params.antenna_horn_length << endl;
         }
 
         int turb_mode = params.turb_mode;
@@ -119,7 +119,7 @@ int main(int argc, char* argv[])
         int total_periods = params.turb_period;
         int total_slices = slices_per_period * total_periods;
 
-        if (turb_mode == 2) { total_periods = 1; total_slices = slices_per_period; }
+        if (turb_mode == 2) { total_periods = 1; total_slices = slices_per_period; params.turb_num = 0;}
         if (turb_mode == 0) {
             total_slices = 1;
         } else if (rank == 0) {
