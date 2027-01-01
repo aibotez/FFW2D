@@ -96,7 +96,9 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
             damp = 1.0;
 
 
-            if (ne_jx > 0) {
+            // Plasma currents share the Yee edges of their electric fields.
+            const int pec=is_metal(i,j);
+            if (ne_jx > 0 && !(pec&2)) {
                 Real_big wp_sq_x = (ne_jx * qe * qe) / (eps0 * me);
                 Real_big wc_dt_x = wc_jx * dt;
                 Real_big denom_x = beta * beta + 0.25 * wc_dt_x * wc_dt_x; 
@@ -119,7 +121,7 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
                 jx_next(i, j) = 0.0; 
             }
 
-            if (ne_jy > 0) {
+            if (ne_jy > 0 && !(pec&4)) {
                 Real_big wp_sq_y = (ne_jy * qe * qe) / (eps0 * me);
                 Real_big wc_dt_y = wc_jy * dt;
                 Real_big denom_y = beta * beta + 0.25 * wc_dt_y * wc_dt_y; 
@@ -289,8 +291,11 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
                 Real_big new_hz=hz_old+(dt/mu0)*curl_E;
                 if (i<layer || j<layer || i>=nx-1-layer || j>=ny-1-layer) {
                     // Hz = Hzx + Hzy. Damping acts only on the matching derivative.
-                    split_x(i,j)=Real_big(fi3(i))*split_x(i,j)-Real_big(fi2(i))*(dt/mu0)*(ey_i1j-ey_ij)/dx;
-                    split_y(i,j)=Real_big(fj3(j))*split_y(i,j)+Real_big(fj2(j))*(dt/mu0)*(ex_ij1-ex_ij)/dy;
+                    // Use the same contour integrals inside the split PML.
+                    const Real_big dex=k ? cut(k,3)*ey_i1j-cut(k,2)*ey_ij : ey_i1j-ey_ij;
+                    const Real_big dey=k ? cut(k,1)*ex_ij1-cut(k,0)*ex_ij : ex_ij1-ex_ij;
+                    split_x(i,j)=Real_big(fi3(i))*split_x(i,j)-Real_big(fi2(i))*(dt/mu0)*dex/dx;
+                    split_y(i,j)=Real_big(fj3(j))*split_y(i,j)+Real_big(fj2(j))*(dt/mu0)*dey/dy;
                     new_hz=split_x(i,j)+split_y(i,j);
                 }
                 hz(i, j) = static_cast<Real>(new_hz);
@@ -353,7 +358,7 @@ void Run_X_Mode_Iteration(const FDTDConfig& cfg,
             int m=is_metal(i,j);
             if(m&2)ex(i,j)=0.0;
             if(m&4)ey(i,j)=0.0;
-            if(m&8){jx(i,j)=0.0;jy(i,j)=0.0;if(m&1)hz(i,j)=0.0;}
+            // J was masked before the buffer swap. Hz is masked in its update.
         });
     Kokkos::parallel_for("Receive", Kokkos::RangePolicy<int>(0, receive_ants_num), 
         KOKKOS_LAMBDA(const int numi) {

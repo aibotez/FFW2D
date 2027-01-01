@@ -484,9 +484,14 @@ public:
         for(size_t i=0;i<weights.size();++i)for(int k=0;k<4;++k)ch(i,k)=weights[i][k];
         cout<<"Conformal cells: "<<weights.size()-1<<endl;
         if(p.mode=="X")for(int i=0;i<nx;i++)for(int j=0;j<ny;j++){
-            bool h=H(i,j)&1;
-            bool ex0=h || (j && (H(i,j-1)&1));
-            bool ey0=h || (i && (H(i-1,j)&1));
+            // A shared edge is closed if either cell has no air along it.
+            // The cut table stores bottom, top, left, right open lengths / area.
+            auto closed=[&](int cell,int side) {
+                const int k=cell>>4;
+                return (cell&1) || (k && weights[k][side]==0.f);
+            };
+            const bool ex0=closed(H(i,j),0) || (j && closed(H(i,j-1),1));
+            const bool ey0=closed(H(i,j),2) || (i && closed(H(i-1,j),3));
             M(i,j)=H(i,j)+2*ex0+4*ey0+8*is_metal_h(i,j);
         }
         Kokkos::deep_copy(cut,ch);
