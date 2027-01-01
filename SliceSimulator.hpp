@@ -431,14 +431,14 @@ public:
             bool straight=p.mode=="X" && g.angle==0 && g.ratio==1 && shape.y.size()==2;
             scheme_b::Table nodes;
             auto rows=straight?scheme_b::straightReceiver(g,nx,ny,npml,horn_length/dx,nodes):
-                scheme_b::generate(g,nx,center,shape.y.size()==2?nullptr:&shape,p.mode=="O"?&ob:nullptr);
+                scheme_b::generate(g,nx,center,shape.y.size()==2?nullptr:&shape,&ob);
             for(const auto& [index,row]:rows){
                 auto [i,j]=index;
                 if(i<npml || i>=nx || j<npml || j>=ny-npml || H(i,j))
                     throw std::runtime_error("Antenna "+std::to_string(a)+" out of bounds or overlapping at "+
                         std::to_string(i)+","+std::to_string(j));
                 auto [v,b,t,l,r]=row;
-                if(!v){H(i,j)=1;if(!straight && p.mode=="X")is_metal_h(i,j)=1;continue;}
+                if(!v){H(i,j)=1;continue;}
                 double eff=std::max(v,(b+t+l+r)/p.cut_limit);
                 if(weights.size()>size_t(std::numeric_limits<int>::max()>>4))
                     throw std::runtime_error("Too many cut cells for packed mask");
@@ -462,6 +462,14 @@ public:
         }
         Kokkos::deep_copy(receive_idx,receive_idx_h);
         Kokkos::deep_copy(src_i_rece,src_i_rece_h);
+        // Samimi Jx and Jy share the projected Ez node. Use actual metal
+        // intersections at integer nodes, independent of the Hz cell mask.
+        if(p.mode=="X"){
+            for(const auto& entry:ob.metal){
+                const auto [i,j]=entry.first;
+                if(i>=0 && i<nx && j>=0 && j<ny) is_metal_h(i,j)=1;
+            }
+        }
         if(p.mode=="O"){
             auto gradients=ob.finish(is_metal_h,nx,ny,p.cut_limit);
             weights.resize(1);
@@ -517,7 +525,6 @@ public:
         Kokkos::View<Real**> ex("ex", nx, ny);
         Kokkos::View<Real_big**> ey("ey", nx, ny);
         Kokkos::View<Real**> jx("jx", nx, ny), jy("jy", nx, ny);
-        Kokkos::View<Real**> jx_next("jx_next", nx, ny), jy_next("jy_next", nx, ny);
         Kokkos::View<Real_big**> dz("dz", nx, ny);
         Kokkos::View<Real**> hz("hz", nx, ny);
         Kokkos::View<Real**> hx("hx", nx, ny), hy("hy", nx, ny);
@@ -696,7 +703,7 @@ public:
             if (params_.mode == "O") {
                 Run_O_Mode_Iteration(FDTD_cfg, ant_cfg, receive_ants_num, ne_2d, is_metal, cut, receive_idx, src_i_rece, receive_ey, ey, omega_pe_2D, n, signal, coeff_EH, dz, hx, hy, sx, sx1, sx2, split_x, split_y, mode_profile, gi2, gi3, gj2, gj3, fi1, fi2, fi3, fj1, fj2, fj3);
             } else if (params_.mode == "X") {
-                Run_X_Mode_Iteration(FDTD_cfg, ant_cfg, receive_ants_num, ne_2d, is_metal, cut, receive_idx, src_i_rece, receive_ey, ey, omega_ce_2D, n, signal, coeff_EH, ex, jx, jy, hz, gi2, gi3, gj2, gj3, fi1, fi2, fi3, fj1, fj2, fj3, jx_next, jy_next, split_x, split_y);
+                Run_X_Mode_Iteration(FDTD_cfg, ant_cfg, receive_ants_num, ne_2d, is_metal, cut, receive_idx, src_i_rece, receive_ey, ey, omega_ce_2D, n, signal, coeff_EH, ex, jx, jy, hz, gi2, gi3, gj2, gj3, fi1, fi2, fi3, fj1, fj2, fj3, split_x, split_y);
             }
 
             if (n % 20000 == 0) {

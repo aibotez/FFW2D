@@ -253,7 +253,7 @@ inline Table straightReceiver(const Guide& g,int nx,int ny,int pml,double physic
             double span=g.half+std::max(0,cx-i)*slope;
             for(int j=cy-extent;j<=cy+extent;++j) {
                 int d=std::abs(j-cy);
-                if(cx-i<=physicalCells && d>=span+1 && d<span+g.wall) nodes[{i,j}]={};
+                if(d>=span-1.e-8 && d<=span+g.wall+1.e-8) nodes[{i,j}]={};
                 double y=std::abs(j+.5-cy)-.5;
                 if(i>=cx) {
                     if(y>=g.half && y<g.half+g.wall) {

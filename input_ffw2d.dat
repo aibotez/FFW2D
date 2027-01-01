@@ -177,7 +177,7 @@ antenna_launch_angle = 10.9
   #negative = downward.
 antenna_horn_length = 0.1
   # TX horn length in m (wavelengths in mode 2). Nonpositive selects 120 cells.
-antenna_horn_angle = 4
+antenna_horn_angle = 6
   # TX horn half-flare angle in degrees, independent of the launch tilt.
 # Omit tx_ratio and tx_profile to use the original TX defaults for each mode.
 # X defaults: tx_ratio = 0.725
